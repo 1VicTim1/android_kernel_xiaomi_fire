@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: GPL-2.0
+menu "MediaTek vendor drivers for Xiaomi fire"
+
+config FIRE_MTK_VENDOR_DRM
+	bool "MediaTek mediatek_v2 display (DRM) driver"
+	depends on DRM && ARCH_MEDIATEK
+	select DRM_DISPLAY_DP_HELPER
+	select DRM_DISPLAY_HELPER
+	select DRM_GEM_DMA_HELPER
+	select DRM_KMS_HELPER
+	select DRM_MIPI_DSI
+	select DRM_PANEL
+	select VIDEOMODE_HELPERS
+	help
+	  Vendor mediatek_v2 DRM driver from kernel_device_modules-6.6,
+	  needed by the Android hwcomposer on MT6768.
+
+# Symbols the vendor Makefiles and sources key off.
+config DEVICE_MODULES_DRM_MEDIATEK
+	def_bool FIRE_MTK_VENDOR_DRM
+
+config DRM_MEDIATEK_V2
+	def_bool FIRE_MTK_VENDOR_DRM
+
+config MTK_CMDQ_MBOX_EXT
+	def_bool FIRE_MTK_VENDOR_DRM
+
+config DEVICE_MODULES_MTK_SMI
+	def_bool FIRE_MTK_VENDOR_DRM
+
+config MTK_CMDQ_MBOX_EXT_MT6768
+	def_bool MTK_CMDQ_MBOX_EXT
+
+config DEVICE_MODULES_MTK_IOMMU
+	def_bool FIRE_MTK_VENDOR_DRM
+	select IOMMU_API
+	select IOMMU_IO_PGTABLE_ARMV7S
+
+config DEVICE_MODULES_MTK_SCPSYS
+	bool "MediaTek vendor scpsys power domains (legacy MT6768 binding)"
+	depends on ARCH_MEDIATEK
+	select PM_GENERIC_DOMAINS
+	select REGMAP
+	default FIRE_MTK_VENDOR_DRM
+	help
+	  The stock fire device tree describes power domains with the old
+	  "mediatek,mt6768-scpsys" binding, which the upstream drivers do
+	  not handle. Display, SMI and GCE wait for it.
+
+config MTK_MT6382_BDG
+	bool "MT6382 display bridge (DSC) used on fire"
+	depends on FIRE_MTK_VENDOR_DRM && SPI
+	default y
+	help
+	  fire routes DSI through an MT6382 bridge that compresses frames with
+	  VESA DSC; it is configured over SPI.
+
+config DRM_PANEL_FIRE_M19A_42_03_0D
+	bool "CSOT m19a 42-03-0d DSC video mode panel"
+	depends on FIRE_MTK_VENDOR_DRM
+	default y
+	help
+	  FT8720 1080x2460 panel of Xiaomi fire behind the MT6382 bridge,
+	  reported by LK as dsi_panel_m19a_42_03_0d_dsc_vdo.
+
+config FIRE_MTK_VENDOR_GPU
+	bool "Mali-G52 GPU (MediaTek r49p1 DDK) and its MTK helpers"
+	depends on FIRE_MTK_VENDOR_DRM && PM_DEVFREQ && DEVFREQ_THERMAL && SYNC_FILE
+	default y
+	help
+	  mtk_gpu_hal, gpufreq v2_legacy for MT6768, GED and mali_kbase
+	  r49p1, matching the stock libGLES_mali.
+
+# Symbols the vendor GPU Makefiles and sources key off.
+config MTK_GPU_SUPPORT
+	def_bool FIRE_MTK_VENDOR_GPU
+
+config MTK_GPU_LEGACY
+	def_bool FIRE_MTK_VENDOR_GPU
+
+config MTK_GPUFREQ_V2
+	def_bool FIRE_MTK_VENDOR_GPU
+
+config MTK_GPU_MT6768_SUPPORT
+	def_bool FIRE_MTK_VENDOR_GPU
+
+config MTK_GPU_COMMON_DVFS_SUPPORT
+	def_bool FIRE_MTK_VENDOR_GPU
+
+config FIRE_TOUCHSCREEN_FT8720
+	bool "FocalTech FT8720 touch (SPI) of the CSOT panels"
+	depends on SPI && INPUT_TOUCHSCREEN && FIRE_MTK_VENDOR_DRM
+	default y
+	help
+	  FocalTech FT8720 TDDI touch controller on SPI, used with the CSOT
+	  m19a 42-03-0b/0d panels (focaltech,fts in the stock DT).
+
+config FIRE_SPI_MT65XX_VENDOR
+	bool "MediaTek SPI controller, vendor driver"
+	depends on SPI_MASTER && ARCH_MEDIATEK && !SPI_MT65XX
+	help
+	  The kernel_device_modules-6.6 spi-mt65xx. With the upstream driver
+	  the FT8725 touch of fire sees frequent CRC errors (and none of its
+	  replies in SPI mode 0, which stock uses at 6 MHz).
+
+config FIRE_I2C_MT65XX_VENDOR
+	bool "MediaTek I2C controller, vendor driver"
+	depends on I2C && ARCH_MEDIATEK && !I2C_MT65XX
+	help
+	  The kernel_device_modules-6.6 i2c-mt65xx. On MT6768 the upstream
+	  driver's transfers (always through APDMA) time out.
+
+config FIRE_CHARGER
+	bool "SYV690 charger of fire"
+	depends on I2C && REGMAP_I2C
+	default y
+	help
+	  Programs the stock limits into the SYV690 (BQ25890 compatible),
+	  turns off its I2C watchdog and reports charging to the battery.
+
+config FIRE_MTK_CONN
+	bool "MediaTek CONNAC1 connectivity (WMT, Wi-Fi gen4m, BT) for MT6768"
+	depends on ARCH_MEDIATEK && FIRE_MTK_CCCI && CFG80211
+	help
+	  The kernel_modules-6.6 connectivity stack (btif, conn_md, connadp,
+	  wmt_drv, wmt_chrdev_wifi, wlan_drv_gen4m_6768, bt_drv_connac1x),
+	  built in.
+
+config MTK_BTIF
+	def_bool FIRE_MTK_CONN
+
+config MTK_COMBO
+	def_bool FIRE_MTK_CONN
+
+config MTK_CONN_MD
+	def_bool FIRE_MTK_CONN
+
+config MTK_COMBO_BT
+	def_bool FIRE_MTK_CONN
+
+config MTK_COMBO_GPS
+	def_bool FIRE_MTK_CONN
+
+config MTK_EMI_LEGACY
+	def_bool FIRE_MTK_CONN
+
+config MTK_PMIC_CHIP_MT6358
+	def_bool FIRE_MTK_CONN
+
+config FIRE_MTK_CCCI
+	bool "MediaTek CCCI modem interface (eccci, ccci_util, ccmni)"
+	depends on ARCH_MEDIATEK && NET
+	select PAGE_POOL
+	help
+	  The kernel_device_modules-6.6 modem stack, built in: boots the
+	  modem LK loaded and gives the RIL its ports and ccmni netdevs.
+
+config MTK_ECCCI_DRIVER
+	def_bool FIRE_MTK_CCCI
+
+config MTK_CCCI_DEVICES
+	def_bool FIRE_MTK_CCCI
+
+config MTK_NET_CCMNI
+	def_bool FIRE_MTK_CCCI
+
+config MTK_ECCCI_CLDMA
+	def_bool FIRE_MTK_CCCI
+
+config MTK_ECCCI_CCIF
+	def_bool FIRE_MTK_CCCI
+
+config FIRE_CPUFREQ
+	bool "MT6768 CPU DVFS from the AP (no SSPM)"
+	depends on CPU_FREQ && MFD_MT6397 && ARCH_MEDIATEK
+	default y
+	help
+	  Scales the LL/L clusters and the CCI by programming the ARMPLLs
+	  and the MT6358 VPROC bucks directly, with the vendor OPP tables.
+
+config FIRE_MTK_MDP
+	bool "MT6768 MDP blitter (/dev/mdp_sync)"
+	depends on FIRE_MTK_VENDOR_DRM && SYNC_FILE
+	help
+	  Vendor MDP driver. The hwcomposer runs its blit jobs (rotation,
+	  scaling, refresh rate switches) on it; without it those frames
+	  are dropped and the screen flickers.
+
+config MTK_MDP
+	def_bool FIRE_MTK_MDP
+
+config FIRE_MTK_KPD
+	bool "MediaTek keypad (volume up)"
+	depends on INPUT_KEYBOARD
+	default y
+	help
+	  Vendor keypad driver for the "mediatek,kp" node of the stock DT;
+	  volume up on fire is a keypad key.
+
+endmenu
