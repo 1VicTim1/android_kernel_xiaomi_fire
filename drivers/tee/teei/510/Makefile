@@ -174,3 +174,4 @@ endif
 #obj-y += tz_dcih/
 #obj-$(CONFIG_MICROTRUST_TEST_DRIVERS) += tests/
 #obj-$(CONFIG_MICROTRUST_UNITTEST_SUPPORT) += ut_tester/
+subdir-ccflags-y += -DCONFIG_MICROTRUST_FP_DRIVER=1

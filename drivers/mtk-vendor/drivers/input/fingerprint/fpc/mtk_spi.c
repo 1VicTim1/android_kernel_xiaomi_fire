@@ -1,3 +1,4 @@
+#include <linux/pm_runtime.h>
 #include <linux/pinctrl/consumer.h>
 /*
  * FPC Fingerprint sensor device driver
@@ -546,6 +547,10 @@ static int mtk6797_probe(struct spi_device *spidev)
 	fb_register_client(&fpc->fb_notifier);
 	INIT_WORK(&fpc->work, notification_work);
 
+	pm_runtime_forbid(dev->parent);
+	if (dev->parent && dev->parent->parent)
+		pm_runtime_forbid(dev->parent->parent);
+	pm_runtime_forbid(dev);
 	enable_irq_wake(irq_num);
 	dev_err(dev, "%s: ok\n", __func__);
 exit:
