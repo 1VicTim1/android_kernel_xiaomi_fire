@@ -8,7 +8,7 @@ DEVICE_MODULES_PATH = $(srctree)
 else
 LINUXINCLUDE := $(DEVCIE_MODULES_INCLUDE) $(LINUXINCLUDE)
 endif
-KO_PATH := $(if $(filter /%,$(src)),,$(srctree)/)$(src)
+KO_PATH := $(src)
 
 # Necessary Check
 
@@ -87,3 +87,4 @@ $(MODULE_NAME)-objs += btmtk_dbg.o btmtk_dbg_tp_evt_if.o
 ifneq ($(CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH),)
 $(MODULE_NAME)-objs += fw_log_bt.o
 endif
+ccflags-y += -I$(srctree)/$(src)

@@ -152,3 +152,9 @@ long mtk_dma_buf_set_name(struct dma_buf *dmabuf, const char *buf)
 
 /* GPU: bandwidth QoS hint (gpu_bm/mtk_gpu_qos), not ported */
 void MTKGPUQoS_mode_ratio(int mode) { }
+
+void mdss_prim_panel_fb_unblank(int timeout) { }
+
+#include <linux/spi/spi.h>
+void mt_spi_enable_master_clk(struct spi_device *spidev) { }
+void mt_spi_disable_master_clk(struct spi_device *spidev) { }

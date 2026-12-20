@@ -8,6 +8,7 @@
 
 #include <linux/kernel.h>
 #include <linux/printk.h>
+#include <linux/mailbox/mtk-cmdq-mailbox-ext.h>
 #include <linux/soc/mediatek/mtk-cmdq-ext.h>
 #include <linux/trace_events.h>
 #include <linux/kref.h>

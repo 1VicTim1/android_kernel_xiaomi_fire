@@ -20,6 +20,7 @@
 #include "mdp_pmqos.h"
 #include "mdp_dpc.h"
 
+void cmdq_util_prebuilt_dump(const u16 hwid, const u16 event);
 #include "cmdq_helper_ext.h"
 
 #include <linux/dmapool.h>

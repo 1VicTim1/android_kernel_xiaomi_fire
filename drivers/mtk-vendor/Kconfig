@@ -55,6 +55,11 @@ config MTK_MT6382_BDG
 	  fire routes DSI through an MT6382 bridge that compresses frames with
 	  VESA DSC; it is configured over SPI.
 
+config DRM_PANEL_FIRE_M19A_42_03_0B
+	bool "CSOT m19a 42-03-0b DSC video mode panel"
+	depends on FIRE_MTK_VENDOR_DRM
+	default y
+
 config DRM_PANEL_FIRE_M19A_42_03_0D
 	bool "CSOT m19a 42-03-0d DSC video mode panel"
 	depends on FIRE_MTK_VENDOR_DRM
@@ -196,5 +201,94 @@ config FIRE_MTK_KPD
 	help
 	  Vendor keypad driver for the "mediatek,kp" node of the stock DT;
 	  volume up on fire is a keypad key.
+
+source "drivers/mtk-vendor/drivers/input/fingerprint/Kconfig"
+
+
+config MTK_ECCCI_C2K
+	def_bool FIRE_MTK_CCCI
+
+config NXP_NFC_PN8XT
+	bool "NXP PN557/PN8xT/SN1xx NFC driver for fire"
+	depends on I2C
+	default n
+
+config FIRE_MTK_SOUND
+	bool "MT6768 AFE + MT6358 + AW87XXX + SIA8152S Audio for fire"
+	depends on SND_SOC
+	select SND_SOC_MT6358
+	default n
+
+config SND_SOC_MEDIATEK
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_MTK_SMART_PHONE
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_MTK_SRAM
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_MTK_BTCVSD
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_MT6768
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_MT6768_MT6358
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_AW87XXX
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_SIA8152S
+	def_bool FIRE_MTK_SOUND
+
+config FIRE_MTK_CAMERA
+	bool "MT6768 Camera (imgsensor, cameraisp, cam_cal, flashlight, lens) for fire"
+	depends on MEDIA_CAMERA_SUPPORT && I2C
+	default n
+
+config MTK_IMGSENSOR
+	def_bool FIRE_MTK_CAMERA
+
+config MTK_LENS
+	def_bool FIRE_MTK_CAMERA
+
+config MTK_CAM_CAL
+	def_bool FIRE_MTK_CAMERA
+
+config MTK_FLASHLIGHT
+	def_bool FIRE_MTK_CAMERA
+
+config MTK_FLASHLIGHT_AW3641E
+	def_bool FIRE_MTK_CAMERA
+
+	def_bool FIRE_MTK_CAMERA
+
+	def_bool FIRE_MTK_CAMERA
+
+	def_bool FIRE_MTK_CAMERA
+
+config RT_FLASHLIGHT
+	def_bool FIRE_MTK_CAMERA
+
+config MTK_CAMERA_ISP_RSC_SUPPORT
+	def_bool FIRE_MTK_CAMERA
+
+config MTK_CAMERA_ISP_WPE_SUPPORT
+	def_bool FIRE_MTK_CAMERA
+
+config MTK_CAMERA_ISP_DPE_SUPPORT
+	def_bool FIRE_MTK_CAMERA
+
+config MTK_CAMERA_ISP_FD_SUPPORT
+	def_bool FIRE_MTK_CAMERA
+
+config CUSTOM_KERNEL_IMGSENSOR
+	string "Camera sensors for fire"
+	default "s5kjns_sunny_mipi_raw ov50d40_truly_mipi_raw ov8856_sunny_mipi_raw ov8856_ofilm_mipi_raw imx355_sunny_mipi_raw sc820cs_truly_mipi_raw sc202cs_sunny_mipi_raw ov02b10_truly_mipi_raw"
+
+config MACH_MT6768
+	def_bool y
 
 endmenu

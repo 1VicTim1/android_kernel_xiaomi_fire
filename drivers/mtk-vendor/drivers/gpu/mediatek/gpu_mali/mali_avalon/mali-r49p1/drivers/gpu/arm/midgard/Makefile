@@ -236,7 +236,7 @@ endif
 
 # MTK modify for Google build.sh
 # src:=$(if $(patsubst /%,,$(src)),$(srctree)/$(src),$(src))
-KO_CODE_PATH := $(if $(filter /%,$(src)),,$(srctree)/)$(src)
+KO_CODE_PATH := /home/b055nian/Desktop/redmi12kernel6.12/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard
 
 #
 # Prevent misuse when Kernel configurations are not present by default
@@ -288,8 +288,8 @@ endif
 $(info *GPU [mtk-Kbuild] src = $(src))
 $(info *GPU [mtk-Kbuild] srctree = $(srctree))
 $(info *GPU [mtk-Kbuild] KO_CODE_PATH = $(KO_CODE_PATH))
-include $(KO_CODE_PATH)/Kbuild-mtk-custom-env
-include $(KO_CODE_PATH)/platform/mtk_platform_common/Kbuild
+include /home/b055nian/Desktop/redmi12kernel6.12/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/Kbuild-mtk-custom-env
+include /home/b055nian/Desktop/redmi12kernel6.12/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/platform/mtk_platform_common/Kbuild
 ccflags-y += -I$(KO_CODE_PATH)/include
 subdir-ccflags-y += -I$(KO_CODE_PATH)/include
 
@@ -310,7 +310,7 @@ CONFIG_MALI_PLATFORM_NAME ?= "devicetree"
 # Kconfig passes in the name with quotes for in-tree builds - remove them.
 MALI_PLATFORM_DIR := $(shell echo $(CONFIG_MALI_PLATFORM_NAME))
 
-include $(KO_CODE_PATH)/platform/$(MALI_PLATFORM_DIR)/Kbuild
+include /home/b055nian/Desktop/redmi12kernel6.12/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/platform/$(MALI_PLATFORM_DIR)/Kbuild
 
 ifeq ($(CONFIG_MALI_CSF_SUPPORT),y)
     MALI_JIT_PRESSURE_LIMIT_BASE = 0
@@ -377,6 +377,11 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/mediatek/gpu_pdma/include
 endif
 
 subdir-ccflags-y += $(ccflags-y)
+ccflags-y += -I$(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/include
+subdir-ccflags-y += -I$(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/include
+ccflags-y += -I$(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/platform/mt6768
+subdir-ccflags-y += -I$(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/platform/mt6768
+
 
 #
 # Kernel Modules
@@ -384,15 +389,26 @@ subdir-ccflags-y += $(ccflags-y)
 #obj-$(CONFIG_MALI_MIDGARD) += mali_kbase.o
 
 # MTK: Tell the Linux build system from which .o file to create the kernel module
-UNQUOTE_CONFIG_MTK_GPU_VERSION = $(subst ",,$(CONFIG_MTK_GPU_VERSION))
-ifneq ($(UNQUOTE_CONFIG_MTK_GPU_VERSION),)
-    # LD1.0
-    obj-$(CONFIG_MALI_MIDGARD) += mali_kbase.o
-else ifneq ($(wildcard $(KO_CODE_PATH)/platform/$(MTK_PLATFORM)),)
-    # LD2.0
-    obj-$(CONFIG_MALI_MIDGARD) += mali_kbase_$(MTK_PLATFORM)_r49.o
-    mali_kbase_$(MTK_PLATFORM)_r49-y += $(mali_kbase-y) $(mali_kbase-m)
+# fire 6.12 monolith: bypass OOT KO_CODE_PATH/MALI_MIDGARD guards
+MALI_USE_CSF := 0
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/backend/gpu/Kbuild
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/gpu/Kbuild
+mali_kbase-y := $(filter-out gpu/backend/mali_kbase_gpu_fault_csf.o,$(mali_kbase-y))
+mali_kbase-y += gpu/mali_kbase_gpu.o gpu/backend/mali_kbase_gpu_fault_jm.o
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/tl/Kbuild
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/context/Kbuild
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/mmu/Kbuild
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/hwcnt/Kbuild
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/device/Kbuild
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/hw_access/Kbuild
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/ipa/Kbuild
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/thirdparty/Kbuild
+ifeq ($(filter %/debug/Kbuild,$(MAKEFILE_LIST)),)
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/debug/Kbuild
 endif
+
+obj-y += mali_kbase_$(MTK_PLATFORM)_r49.o
+mali_kbase_$(MTK_PLATFORM)_r49-y += $(mali_kbase-y) $(mali_kbase-m)
 
 obj-$(CONFIG_MALI_ARBITRATION) += arbitration/
 obj-$(CONFIG_MALI_KUTF)    += tests/

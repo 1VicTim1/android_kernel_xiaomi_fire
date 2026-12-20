@@ -19,8 +19,9 @@
 #endif
 #include <linux/arm-smccc.h>
 
-#include <cmdq-util.h>
 #include "cmdq_helper_ext.h"
+#include <cmdq-util.h>
+const char *cmdq_util_event_module_dispatch(phys_addr_t gce_pa, const u16 event, s32 thread);
 #include "cmdq_record.h"
 #include "cmdq_device.h"
 #include "cmdq_virtual.h"

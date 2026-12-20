@@ -1,0 +1,4 @@
+subdir-ccflags-y += -Wno-macro-redefined -Wno-format -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat/mt6768/include
+#include $(DEVICE_MODULES_PATH)/drivers/misc/mediatek/Makefile.custom
+
+obj-y += s5k2t7spmipiraw_Sensor.o

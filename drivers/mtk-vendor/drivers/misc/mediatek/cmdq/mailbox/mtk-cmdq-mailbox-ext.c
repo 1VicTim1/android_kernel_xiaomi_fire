@@ -1,3 +1,7 @@
+#include <linux/kernel.h>
+#ifndef trace_puts
+#define trace_puts(str) (0)
+#endif
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2015 MediaTek Inc.
