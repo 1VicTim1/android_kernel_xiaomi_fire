@@ -1386,6 +1386,102 @@ static int mtk_hp_spk_disable(struct mt6358_priv *priv)
 	return 0;
 }
 
+static int mt_lo_event(struct snd_soc_dapm_widget *w,
+			struct snd_kcontrol *kcontrol,
+			int event)
+{
+	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
+	struct mt6358_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+
+	dev_info(priv->dev, "%s(), event 0x%x, mux %u\n",
+		 __func__,
+		 event,
+		 dapm_kcontrol_get_value(w->kcontrols[0]));
+
+	switch (event) {
+	case SND_SOC_DAPM_PRE_PMU:
+		regmap_write(priv->regmap, MT6358_AUDDEC_ANA_CON2, 0x4000);
+		regmap_write(priv->regmap, MT6358_AUDNCP_CLKDIV_CON1, 0x0001);
+		regmap_write(priv->regmap, MT6358_AUDNCP_CLKDIV_CON2, 0x002c);
+		regmap_write(priv->regmap, MT6358_AUDNCP_CLKDIV_CON0, 0x0001);
+		regmap_write(priv->regmap, MT6358_AUDNCP_CLKDIV_CON4, 0x0003);
+		regmap_write(priv->regmap, MT6358_AUDNCP_CLKDIV_CON3, 0x0000);
+		usleep_range(250, 270);
+
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON14,
+				   0x1055, 0x1055);
+		regmap_write(priv->regmap, MT6358_AUDDEC_ANA_CON15, 0x0001);
+		usleep_range(100, 120);
+
+		regmap_update_bits(priv->regmap, MT6358_ZCD_CON0, 0x1 << 0, 0x1 << 0);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON7,
+				   0x1 << 4, 0x1 << 4);
+		regmap_write(priv->regmap, MT6358_ZCD_CON1, DL_GAIN_N_10DB_REG);
+		regmap_write(priv->regmap, MT6358_AUDDEC_ANA_CON12, 0x0055);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON11,
+				   0xff80, 0x4900);
+		regmap_write(priv->regmap, MT6358_AUDDEC_ANA_CON12, 0x0055);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON7,
+				   0x1 << 8, 0x1 << 8);
+
+		regmap_write(priv->regmap, MT6358_AUDDEC_ANA_CON9, 0x0000);
+		regmap_write(priv->regmap, MT6358_AUDDEC_ANA_CON10, 0x0000);
+
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON7,
+				   0x1 << 1, 0x1 << 1);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON7,
+				   0x1, 0x1);
+
+		regmap_update_bits(priv->regmap, MT6358_ZCD_CON1,
+				   RG_AUDLOLGAIN_MASK_SFT,
+				   priv->ana_gain[AUDIO_ANALOG_VOLUME_LINEOUTL] <<
+				   RG_AUDLOLGAIN_SFT);
+
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON13,
+				   0x1, 0x1);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON0,
+				   RG_AUDDACRPWRUP_VAUDP15_MASK_SFT |
+				   RG_AUD_DAC_PWR_UP_VA28_MASK_SFT, 0x0006);
+
+		regmap_write(priv->regmap, MT6358_AUDDEC_ANA_CON9, 0x0001);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON7,
+				   0x3 << 2, 0x1 << 2);
+		break;
+	case SND_SOC_DAPM_PRE_PMD:
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON7,
+				   0x3 << 2, 0x0 << 2);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON0,
+				   RG_AUDDACRPWRUP_VAUDP15_MASK_SFT |
+				   RG_AUD_DAC_PWR_UP_VA28_MASK_SFT, 0x0000);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON13,
+				   0x1, 0x0);
+		regmap_write(priv->regmap, MT6358_ZCD_CON1,
+			     DL_GAIN_N_40DB_REG);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON7,
+				   0x1, 0x0);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON7,
+				   0x1 << 1, 0x0 << 1);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON9,
+				   0xff << 8, 0x0);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON9,
+				   0xff << 8, 0x2 << 8);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON12,
+				   0x1 << 8, 0x1 << 8);
+		regmap_update_bits(priv->regmap, MT6358_ZCD_CON0, 0x1 << 0, 0x0);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON15,
+				   0x1, 0x0);
+		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON14,
+				   0x1055, 0x0);
+		regmap_update_bits(priv->regmap, MT6358_AUDNCP_CLKDIV_CON3,
+				   0x1, 0x1);
+		break;
+	default:
+		break;
+	}
+
+	return 0;
+}
+
 static int mt_hp_event(struct snd_soc_dapm_widget *w,
 		       struct snd_kcontrol *kcontrol,
 		       int event)
@@ -2136,7 +2232,11 @@ static const struct snd_soc_dapm_widget mt6358_dapm_widgets[] = {
 	SND_SOC_DAPM_DAC("DACR", NULL, SND_SOC_NOPM, 0, 0),
 
 	/* LOL */
-	SND_SOC_DAPM_MUX("LOL Mux", SND_SOC_NOPM, 0, 0, &lo_in_mux_control),
+	SND_SOC_DAPM_MUX_E("LOL Mux", SND_SOC_NOPM, 0, 0,
+			   &lo_in_mux_control,
+			   mt_lo_event,
+			   SND_SOC_DAPM_PRE_PMU |
+			   SND_SOC_DAPM_PRE_PMD),
 
 	SND_SOC_DAPM_SUPPLY("LO Stability Enh", MT6358_AUDDEC_ANA_CON7,
 			    RG_LOOUTPUTSTBENH_VAUDP15_SFT, 0, NULL, 0),
@@ -2323,7 +2423,7 @@ static const struct snd_soc_dapm_route mt6358_dapm_routes[] = {
 	{"DACR", NULL, "DL Power Supply"},
 
 	/* Lineout Path */
-	{"LOL Mux", "Playback", "DACL"},
+	{"LOL Mux", "Playback", "DACR"},
 
 	{"LOL Buffer", NULL, "LOL Mux"},
 	{"LOL Buffer", NULL, "LO Stability Enh"},
@@ -2444,15 +2544,17 @@ static int mt6358_codec_probe(struct snd_soc_component *cmpnt)
 
 	mt6358_codec_init_reg(priv);
 
-	priv->avdd_reg = devm_regulator_get(priv->dev, "Avdd");
-	if (IS_ERR(priv->avdd_reg)) {
-		dev_err(priv->dev, "%s() have no Avdd supply", __func__);
-		return PTR_ERR(priv->avdd_reg);
-	}
+	priv->avdd_reg = devm_regulator_get_optional(priv->dev, "reg-vaud28");
+	if (IS_ERR(priv->avdd_reg))
+		priv->avdd_reg = devm_regulator_get_optional(priv->dev, "Avdd");
+	if (IS_ERR(priv->avdd_reg))
+		priv->avdd_reg = NULL;
 
-	ret = regulator_enable(priv->avdd_reg);
-	if (ret)
-		return  ret;
+	if (priv->avdd_reg) {
+		ret = regulator_enable(priv->avdd_reg);
+		if (ret)
+			return ret;
+	}
 
 	return 0;
 }
@@ -2497,6 +2599,8 @@ static int mt6358_platform_driver_probe(struct platform_device *pdev)
 
 	priv->dev = &pdev->dev;
 
+	if (!mt6397 || !mt6397->regmap)
+		return -EPROBE_DEFER;
 	priv->regmap = mt6397->regmap;
 	if (IS_ERR(priv->regmap))
 		return PTR_ERR(priv->regmap);

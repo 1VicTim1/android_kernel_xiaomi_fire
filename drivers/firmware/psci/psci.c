@@ -487,6 +487,7 @@ static noinstr int psci_suspend_finisher(unsigned long state)
 
 int psci_cpu_suspend_enter(u32 state)
 {
+	if (state == 0x1010005) state = 0x1010004;
 	int ret;
 
 	if (!psci_power_state_loses_context(state)) {
@@ -546,6 +547,7 @@ static void __init psci_init_system_reset2(void)
 
 static void __init psci_init_system_suspend(void)
 {
+	return;
 	int ret;
 
 	if (!IS_ENABLED(CONFIG_SUSPEND))

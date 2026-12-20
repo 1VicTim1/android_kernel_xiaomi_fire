@@ -141,7 +141,13 @@ static void sipa_fw_loaded_work(struct work_struct *work)
 
 	ret = request_firmware(&cont, sipa_fw_name, &si_pa->pdev->dev);
 	if (ret) {
-		pr_err("[  err][%s]: request_firmware err ret = %d\r\n", LOG_FLAG, ret);
+		static int fw_retry = 0;
+		pr_err("[  err][%s]: request_firmware err ret = %d (retry %d)\r\n", LOG_FLAG, ret, fw_retry);
+		if (fw_retry++ < 30) {
+			mutex_unlock(&sipa_fw_load_lock);
+			queue_delayed_work(si_pa->sia91xx_wq, &si_pa->fw_load_work, msecs_to_jiffies(2000));
+			return;
+		}
 		goto load_error;
 	}
 

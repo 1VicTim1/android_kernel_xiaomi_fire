@@ -235,11 +235,11 @@ static const struct snd_soc_ops mt6768_mt6358_i2s_ops = {
 static int mt6768_mt6358_mtkaif_calibration(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_soc_component *component =
-		snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
+		(snd_soc_rtd_to_cpu(rtd, 0)->component);
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
 	struct mt6768_afe_private *afe_priv = afe->platform_priv;
 	struct snd_soc_component *codec_component =
-		snd_soc_rtdcom_lookup(rtd, CODEC_MT6358_NAME);
+		(snd_soc_rtd_to_codec(rtd, 0)->component);
 	int phase = 0;
 	unsigned int monitor = 0;
 	int test_done_1, test_done_2 = 0;
@@ -356,12 +356,12 @@ static int mt6768_mt6358_mtkaif_calibration(struct snd_soc_pcm_runtime *rtd)
 static int mt6768_mt6358_init(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_soc_component *component =
-		snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
+		(snd_soc_rtd_to_cpu(rtd, 0)->component);
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
 	struct mt6768_afe_private *afe_priv = afe->platform_priv;
 	struct snd_soc_dapm_context *dapm = &rtd->card->dapm;
 	struct snd_soc_component *codec_component =
-		snd_soc_rtdcom_lookup(rtd, CODEC_MT6358_NAME);
+		(snd_soc_rtd_to_codec(rtd, 0)->component);
 	/* set mtkaif protocol */
 	mt6358_set_mtkaif_protocol(codec_component,
 				   MT6358_MTKAIF_PROTOCOL_1);
@@ -405,7 +405,7 @@ static int mt6768_mt6358_vow_startup(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_component *component =
-		snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
+		(snd_soc_rtd_to_cpu(rtd, 0)->component);
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
 	struct snd_soc_component *component = NULL;
 	struct snd_soc_rtdcom_list *rtdcom = NULL;
@@ -427,7 +427,7 @@ static void mt6768_mt6358_vow_shutdown(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_component *component =
-		snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
+		(snd_soc_rtd_to_cpu(rtd, 0)->component);
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
 	struct snd_soc_component *component = NULL;
 	struct snd_soc_rtdcom_list *rtdcom = NULL;
@@ -1085,7 +1085,7 @@ static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 	}
 
 	card->dev = &pdev->dev;
-#if 0 /* skip missing odm:si_pa_L aux_dev */
+#if 1 /* bind sia81xx aux_dev when present */
 	ret = soc_aux_init_only_sia81xx(pdev, card);
 	if (ret)
 		dev_err(&pdev->dev, "%s soc_aux_init_only_sia81xx fail %d\n",

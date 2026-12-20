@@ -1,3 +1,4 @@
+#include <linux/stacktrace.h>
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Xiaomi fire: stand-ins for vendor providers mediatek_v2 links against
@@ -158,3 +159,73 @@ void mdss_prim_panel_fb_unblank(int timeout) { }
 #include <linux/spi/spi.h>
 void mt_spi_enable_master_clk(struct spi_device *spidev) { }
 void mt_spi_disable_master_clk(struct spi_device *spidev) { }
+
+#include <linux/panic_notifier.h>
+#include <linux/kmsg_dump.h>
+#include <linux/font.h>
+#include <linux/io.h>
+#include <linux/delay.h>
+
+static void __iomem *panic_fb;
+
+static void panic_draw_char(int cx, int cy, char c)
+{
+	const struct font_desc *f = find_font("VGA8x16");
+	const u8 *g;
+	int x, y;
+	u32 *fb = (u32 __force *)panic_fb;
+	if (!f || !fb || (unsigned char)c >= 128)
+		return;
+	g = (const u8 *)f->data + (unsigned char)c * 16;
+	for (y = 0; y < 16; y++) {
+		u8 row = g[y];
+		int py = cy * 18 + y + 40;
+		if (py >= 2440) break;
+		for (x = 0; x < 8; x++) {
+			int px = cx * 9 + x + 20;
+			if (px >= 1060) break;
+			fb[py * 1088 + px] = (row & (0x80 >> x)) ? 0xffffffffU : 0xffaa0000U;
+		}
+	}
+}
+
+static int fire_panic_fb_dump(struct notifier_block *nb, unsigned long action, void *data)
+{
+	unsigned long entries[20];
+	unsigned int nr, n;
+	char line[128];
+	int i, k, cy = 0;
+
+	if (!panic_fb)
+		return NOTIFY_DONE;
+	for (i = 0; i < 1088 * 2460; i++)
+		((u32 __force *)panic_fb)[i] = 0xffaa0000U;
+
+	snprintf(line, sizeof(line), "PANIC: %s", data ? (const char *)data : "(null)");
+	for (k = 0; line[k] && k < 85; k++)
+		panic_draw_char(k, cy, line[k]);
+	cy += 2;
+
+	nr = stack_trace_save(entries, ARRAY_SIZE(entries), 0);
+	for (n = 0; n < nr && cy < 60; n++) {
+		snprintf(line, sizeof(line), "#%02u %pS", n, (void *)entries[n]);
+		for (k = 0; line[k] && k < 85; k++)
+			panic_draw_char(k, cy, line[k]);
+		cy += 2;
+	}
+	mdelay(15000);
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block fire_panic_nb = {
+	.notifier_call = fire_panic_fb_dump,
+	.priority = INT_MAX,
+};
+
+static int __init fire_panic_fb_init(void)
+{
+	panic_fb = ioremap_wc(0x7b830000, 1088 * 2460 * 4);
+	atomic_notifier_chain_register(&panic_notifier_list, &fire_panic_nb);
+	return 0;
+}
+early_initcall(fire_panic_fb_init);

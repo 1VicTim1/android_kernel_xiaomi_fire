@@ -18,7 +18,7 @@
 
 #define SIPA_FW_VER_MAIN		(1)
 #define SIPA_FW_VER_SUB			(0)
-#define SIPA_FW_VER_REV			(3)
+#define SIPA_FW_VER_REV			(5)
 #define SIPA_FW_VER				\
 	((SIPA_FW_VER_MAIN << 16) | (SIPA_FW_VER_SUB << 8) | (SIPA_FW_VER_REV))
 
@@ -127,6 +127,7 @@ typedef struct __sipa_chip_cfg {
 	SIPA_TRIM_REGS trim_regs;
 	SIPA_FUNC0_TO_REG pvdd_limit;	//SIPA_PARAM_LIST pvdd_limit;
 
+	uint32_t reserved_v5[5];
 	/* move from dts */
 	uint32_t en_dyn_ud_vdd;
 	uint32_t en_dyn_ud_pvdd;

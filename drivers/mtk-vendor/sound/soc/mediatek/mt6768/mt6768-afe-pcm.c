@@ -286,7 +286,7 @@ static int mt6768_memif_fs(struct snd_pcm_substream *substream,
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_component *component =
-		snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
+		(snd_soc_rtd_to_cpu(rtd, 0)->component);
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
 	int id = snd_soc_rtd_to_cpu(rtd, 0)->id;
 
@@ -303,7 +303,7 @@ static int mt6768_irq_fs(struct snd_pcm_substream *substream, unsigned int rate)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_component *component =
-		snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
+		(snd_soc_rtd_to_cpu(rtd, 0)->component);
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
 	return mt6768_general_rate_transform(afe->dev, rate);
 }

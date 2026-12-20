@@ -1,4 +1,4 @@
-subdir-ccflags-y += -I$(srctree)/sound/soc/mediatek/common -I$(DEVICE_MODULES_PATH)/sound/soc/mediatek/common
+subdir-ccflags-y += -I$(srctree)/drivers/mtk-vendor/sound/soc/mediatek/common -I$(srctree)/sound/soc/mediatek/common
 # SPDX-License-Identifier: GPL-2.0
 
 # platform driver
