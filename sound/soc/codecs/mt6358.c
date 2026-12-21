@@ -2034,6 +2034,9 @@ static int mt_mic_type_event(struct snd_soc_dapm_widget *w,
 	dev_dbg(priv->dev, "%s(), event 0x%x, mux %u\n",
 		__func__, event, mux);
 
+	if (mux == MIC_TYPE_MUX_IDLE)
+		mux = MIC_TYPE_MUX_ACC;
+
 	switch (event) {
 	case SND_SOC_DAPM_WILL_PMU:
 		priv->mux_select[MUX_MIC_TYPE] = mux;
@@ -2356,6 +2359,8 @@ static const struct snd_soc_dapm_route mt6358_dapm_routes[] = {
 
 	{"AIF Out Mux", NULL, "Mic Type Mux"},
 
+	{"Mic Type Mux", "Idle", "ADC L"},
+	{"Mic Type Mux", "Idle", "ADC R"},
 	{"Mic Type Mux", "ACC", "ADC L"},
 	{"Mic Type Mux", "ACC", "ADC R"},
 	{"Mic Type Mux", "DCC", "ADC L"},
@@ -2543,6 +2548,7 @@ static int mt6358_codec_probe(struct snd_soc_component *cmpnt)
 	snd_soc_component_init_regmap(cmpnt, priv->regmap);
 
 	mt6358_codec_init_reg(priv);
+	priv->mux_select[MUX_MIC_TYPE] = MIC_TYPE_MUX_ACC;
 
 	priv->avdd_reg = devm_regulator_get_optional(priv->dev, "reg-vaud28");
 	if (IS_ERR(priv->avdd_reg))
