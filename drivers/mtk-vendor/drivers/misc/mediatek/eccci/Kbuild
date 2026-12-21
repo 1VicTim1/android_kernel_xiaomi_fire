@@ -15,14 +15,14 @@ subdir-ccflags-y += -Wno-error -DCCCI_KMODULE_ENABLE \
 # with the vendor legacy power gating, not from runtime PM.
 subdir-ccflags-y += -DCONFIG_COMMON_CLK_PG_LEGACY=1
 
-obj-y += ccci_md_all.o ccci_auxadc.o
+obj-y += ccci_md_all.o ccci_auxadc.o ccci_md_clk.o ccci_rtc.o
 ccci_md_all-y := ccci_core.o ccci_bm.o ccci_modem.o udc/udc.o hif/ccci_hif.o \
 	port/port_cfg.o port/port_char.o port/port_ctlmsg.o port/port_udc.o \
 	port/port_ipc.o port/port_poller.o port/port_proxy.o port/port_rpc.o \
 	port/port_smem.o port/port_sysmsg.o port/ccci_swtp.o \
 	port/port_kernel_interface.o \
 	fsm/ccci_fsm.o fsm/ccci_fsm_ioctl.o fsm/ccci_fsm_monitor.o \
-	fsm/ccci_fsm_poller.o fsm/ccci_fsm_ee.o fsm/ccci_fsm_sys.o \
+	fsm/ccci_fsm_poller.o fsm/ccci_fsm_ee.o fsm/ccci_fsm_sys.o fsm/ccci_fsm_scp_c.o \
 	fsm/mdee_dumper_v1.o fsm/mdee_dumper_v2.o fsm/mdee_dumper_v3.o \
 	fsm/mdee_dumper_v5.o fsm/mdee_dumper_v6.o fsm/modem_sys1.o \
 	fsm/md_sys1_platform.o fsm/ap_md_reg_dump.o \

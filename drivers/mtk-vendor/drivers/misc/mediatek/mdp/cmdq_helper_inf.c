@@ -4,6 +4,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/slab.h>
 #include <linux/mailbox_controller.h>
 #include "cmdq_helper_ext.h"
 #include "mdp_common.h"
@@ -28,6 +29,8 @@ static struct cmdqMDPFuncStruct *cmdq_mdp_get_func_priv(void)
 static bool cmdq_core_is_valid_group_priv(u32 engGroup)
 {
 	/* check range */
+	if (!cmdq_mdp_get_func_priv()->getGroupMax)
+		return engGroup < 32;
 	if (engGroup >= cmdq_mdp_get_func_priv()->getGroupMax())
 		return false;
 
@@ -67,6 +70,11 @@ s32 cmdqCoreRegisterCB(u32 engGroup,
 	CMDQ_MSG("clockOn:%ps dumpInfo:%ps resetEng:%ps clockOff:%ps\n",
 		clockOn, dumpInfo, resetEng, clockOff);
 
+	if (!cmdq_group_cb) {
+		cmdq_group_cb = kcalloc(32, sizeof(*cmdq_group_cb), GFP_KERNEL);
+		if (!cmdq_group_cb)
+			return -ENOMEM;
+	}
 	callback = &cmdq_group_cb[engGroup];
 	callback->clockOn = clockOn;
 	callback->dumpInfo = dumpInfo;

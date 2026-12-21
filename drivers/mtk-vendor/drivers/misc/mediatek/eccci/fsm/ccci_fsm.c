@@ -632,10 +632,16 @@ static void config_ap_side_feature(struct ccci_modem *md,
 	md_feature->feature_set[MULTI_MD_MPU].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
 
-	/* default always support MISC_INFO_RTC_32K_LESS */
-	CCCI_DEBUG_LOG(0, FSM, "MISC_32K_LESS support\n");
-	md_feature->feature_set[MISC_INFO_RTC_32K_LESS].support_mask
-		= CCCI_FEATURE_MUST_SUPPORT;
+	extern int mtk_crystal_exist_status(void);
+	if (mtk_crystal_exist_status()) {
+		CCCI_NORMAL_LOG(0, FSM, "MISC_32K_LESS no support, crystal_exist=1\n");
+		md_feature->feature_set[MISC_INFO_RTC_32K_LESS].support_mask
+			= CCCI_FEATURE_NOT_SUPPORT;
+	} else {
+		CCCI_NORMAL_LOG(0, FSM, "MISC_32K_LESS support, crystal_exist=0\n");
+		md_feature->feature_set[MISC_INFO_RTC_32K_LESS].support_mask
+			= CCCI_FEATURE_MUST_SUPPORT;
+	}
 
 	md_feature->feature_set[MISC_INFO_RANDOM_SEED_NUM].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
@@ -1521,6 +1527,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 						event->length);
 				fsm_finish_event(ctl, event);
 				spin_unlock_irqrestore(&ctl->event_lock, flags);
+				md1_pmic_vmodem_restore();
 				ccci_md_dump_info(DUMP_MD_BOOTUP_STATUS, NULL, 0);
 				/* this API would alloc skb */
 				ret = ccci_md_send_runtime_data();

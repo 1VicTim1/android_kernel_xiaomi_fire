@@ -1,3 +1,5 @@
+#include <linux/mfd/mt6397/core.h>
+#include <linux/regmap.h>
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2015 MediaTek Inc.
@@ -177,7 +179,29 @@ static int md_cd_io_remap_md_side_register(struct ccci_modem *md)
 	return 0;
 }
 
-static void (*s_md_clock_src_callback)(u8 set);
+static void fire_spm_ap_mdsrc_req(u8 set)
+{
+	struct arm_smccc_res res = {0};
+	void __iomem *spm_base;
+	int retry = 100;
+
+	arm_smccc_smc(0xC2000223, set ? 1 : 0, 0, 0, 0, 0, 0, 0, &res);
+	if (set) {
+		spm_base = ioremap(0x10006000, 0x1000);
+		if (spm_base) {
+			while (retry-- > 0) {
+				if (readl(spm_base + 0x430) & 0x10)
+					break;
+				udelay(10);
+			}
+			pr_info("[ccci/spm] mdsrc_req(1) smc=0x%lx spm+0x430=0x%x\n",
+				res.a0, readl(spm_base + 0x430));
+			iounmap(spm_base);
+		}
+	}
+}
+
+static void (*s_md_clock_src_callback)(u8 set) = fire_spm_ap_mdsrc_req;
 
 void ccci_set_spm_mdsrc_cb(void (*md_clock_src_cb)(u8 set))
 {
@@ -486,6 +510,13 @@ static void md1_pmic_setting_on(void)
 	CCCI_NORMAL_LOG(-1, TAG, "[POWER ON]%s start\n", __func__);
 
 	for (idx = 0; idx < ARRAY_SIZE(md_reg_table); idx++) {
+		/* v14 test: restore 4.19 VMODEM (825 mV) + VSRAM_OTHERS (993.75 mV) */
+		if (!strcmp(md_reg_table[idx].reg_name, "md-vmodem"))
+			md_reg_table[idx].reg_vol0 = md_reg_table[idx].reg_vol1 = 825000;
+		if (!strcmp(md_reg_table[idx].reg_name, "md-vsram") && IS_ERR(md_reg_table[idx].reg_ref)) {
+			md_reg_table[idx].reg_ref = regulator_get(NULL, "vsram_others");
+			md_reg_table[idx].reg_vol0 = md_reg_table[idx].reg_vol1 = 993750;
+		}
 		if (IS_ERR(md_reg_table[idx].reg_ref)) {
 			ret = PTR_ERR(md_reg_table[idx].reg_ref);
 			if (ret != -ENODEV) {
@@ -501,6 +532,11 @@ static void md1_pmic_setting_on(void)
 			ret = regulator_set_voltage(md_reg_table[idx].reg_ref,
 				md_reg_table[idx].reg_vol0,
 				md_reg_table[idx].reg_vol1);
+			if (!ret && !regulator_is_enabled(md_reg_table[idx].reg_ref)) {
+				int en_ret = regulator_enable(md_reg_table[idx].reg_ref);
+				CCCI_NORMAL_LOG(-1, TAG, "[POWER ON]regulator_enable %s ret=%d\n",
+					md_reg_table[idx].reg_name, en_ret);
+			}
 			if (ret) {
 				CCCI_ERROR_LOG(-1, TAG, "pmic_%s set fail\n",
 					md_reg_table[idx].reg_name);
@@ -522,6 +558,46 @@ static void md1_pmic_setting_on(void)
 					md_reg_table[idx].reg_name,
 					regulator_get_voltage(
 					md_reg_table[idx].reg_ref));
+		}
+	}
+	{
+		static const char * const rf_regs[] = { "vrf18", "vrf12", "vfe28" };
+		int r;
+		for (r = 0; r < ARRAY_SIZE(rf_regs); r++) {
+			struct regulator *reg = regulator_get(NULL, rf_regs[r]);
+			if (!IS_ERR(reg)) {
+				int en = regulator_enable(reg);
+				CCCI_NORMAL_LOG(-1, TAG, "[POWER ON]enable %s ret=%d uV=%d\n",
+					rf_regs[r], en, regulator_get_voltage(reg));
+			}
+		}
+	}
+	{
+		struct device *pmic_reg_dev = bus_find_device_by_name(&platform_bus_type, NULL, "mt6358-regulator");
+		if (pmic_reg_dev && pmic_reg_dev->parent) {
+			struct mt6397_chip *chip = dev_get_drvdata(pmic_reg_dev->parent);
+			if (chip && chip->regmap) {
+				unsigned int c1 = 0, dbg0 = 0, elr0 = 0;
+				regmap_read(chip->regmap, 0x158a, &c1);
+				regmap_read(chip->regmap, 0x159e, &dbg0);
+				regmap_read(chip->regmap, 0x15a6, &elr0);
+				CCCI_NORMAL_LOG(-1, TAG, "[POWER ON] VMODEM before: con1=0x%x dbg0=0x%x elr0=0x%x\n", c1, dbg0, elr0);
+				regmap_update_bits(chip->regmap, 0x158a, 0x7f02, (0x34 << 8) | 0x0);
+				regmap_write(chip->regmap, 0x15a6, 0x34);
+				/* Enable MT6358 DCXO_CW00 (0x788) XO_EXTBUF4 (XO_CEL 26MHz RF clock) */
+				{
+					unsigned int cw00 = 0;
+					regmap_read(chip->regmap, 0x788, &cw00);
+					regmap_write(chip->regmap, 0x78c, 0x0600);
+					regmap_write(chip->regmap, 0x78a, 0x0800);
+					regmap_read(chip->regmap, 0x788, &cw00);
+					CCCI_NORMAL_LOG(-1, TAG, "[POWER ON] MT6358 DCXO_CW00=0x%x (XO_CEL ON)\n", cw00);
+				}
+				regmap_read(chip->regmap, 0x158a, &c1);
+				regmap_read(chip->regmap, 0x159e, &dbg0);
+				CCCI_NORMAL_LOG(-1, TAG, "[POWER ON] locked MT6358 VMODEM after: con1=0x%x dbg0=0x%x\n", c1, dbg0);
+			}
+			put_device(pmic_reg_dev);
 		}
 	}
 	CCCI_BOOTUP_LOG(-1, TAG, "[POWER ON]%s end\n", __func__);
@@ -964,7 +1040,7 @@ static int md_cd_power_off(struct ccci_modem *md, unsigned int timeout)
 		"[POWER OFF] MD MTCMOS OFF start\n");
 	CCCI_NORMAL_LOG(0, TAG,
 		"[POWER OFF] MD MTCMOS OFF start\n");
-#if IS_ENABLED(CONFIG_COMMON_CLK_PG_LEGACY_V1) || IS_ENABLED(CONFIG_COMMON_CLK_PG_LEGACY)
+#if IS_ENABLED(CONFIG_COMMON_CLK_PG_LEGACY_V1) || IS_ENABLED(CONFIG_COMMON_CLK_PG_LEGACY) || IS_ENABLED(CONFIG_FIRE_MTK_CCCI)
 	clk_disable_unprepare(clk_table[0].clk_ref);
 #else
 	ret = pm_runtime_put_sync(&md->plat_dev->dev);
@@ -1858,11 +1934,21 @@ static int md_cd_power_on(struct ccci_modem *md)
 
 	/* step 3: power on MD_INFRA and MODEM_TOP */
 	flight_mode_set_by_atf(md, false);
+	/* v15 test: MT6768 (gen93) requires INFRA_AO_MD_SRCCLKENA (0xF0C) = 0x21 */
+	if (md_cd_plat_val_ptr.md_gen == 6293 && !IS_ERR(md_cd_plat_val_ptr.infra_ao_base)) {
+		unsigned int src_val = 0;
+		regmap_read(md_cd_plat_val_ptr.infra_ao_base, INFRA_AO_MD_SRCCLKENA, &src_val);
+		src_val = (src_val & ~0xFF) | 0x21;
+		regmap_write(md_cd_plat_val_ptr.infra_ao_base, INFRA_AO_MD_SRCCLKENA, src_val);
+		regmap_read(md_cd_plat_val_ptr.infra_ao_base, INFRA_AO_MD_SRCCLKENA, &src_val);
+		pr_info("[ccci/srcclkena] INFRA_AO_MD_SRCCLKENA(0xF0C)=0x%x\n", src_val);
+	}
+	fire_spm_ap_mdsrc_req(1); /* v12 test */
 	CCCI_BOOTUP_LOG(0, TAG,
 		"[POWER ON] MD MTCMOS ON start\n");
 	CCCI_NORMAL_LOG(0, TAG,
 		"[POWER ON] MD MTCMOS ON start\n");
-#if IS_ENABLED(CONFIG_COMMON_CLK_PG_LEGACY_V1) || IS_ENABLED(CONFIG_COMMON_CLK_PG_LEGACY)
+#if IS_ENABLED(CONFIG_COMMON_CLK_PG_LEGACY_V1) || IS_ENABLED(CONFIG_COMMON_CLK_PG_LEGACY) || IS_ENABLED(CONFIG_FIRE_MTK_CCCI)
 	ret = clk_prepare_enable(clk_table[0].clk_ref);
 #else
 	ret = pm_runtime_get_sync(&md->plat_dev->dev);
