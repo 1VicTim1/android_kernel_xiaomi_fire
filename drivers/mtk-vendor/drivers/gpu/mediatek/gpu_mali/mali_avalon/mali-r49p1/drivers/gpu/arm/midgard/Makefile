@@ -236,7 +236,7 @@ endif
 
 # MTK modify for Google build.sh
 # src:=$(if $(patsubst /%,,$(src)),$(srctree)/$(src),$(src))
-KO_CODE_PATH := /home/b055nian/Desktop/redmi12kernel6.12/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard
+KO_CODE_PATH := $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard
 
 #
 # Prevent misuse when Kernel configurations are not present by default
@@ -288,8 +288,8 @@ endif
 $(info *GPU [mtk-Kbuild] src = $(src))
 $(info *GPU [mtk-Kbuild] srctree = $(srctree))
 $(info *GPU [mtk-Kbuild] KO_CODE_PATH = $(KO_CODE_PATH))
-include /home/b055nian/Desktop/redmi12kernel6.12/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/Kbuild-mtk-custom-env
-include /home/b055nian/Desktop/redmi12kernel6.12/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/platform/mtk_platform_common/Kbuild
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/Kbuild-mtk-custom-env
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/platform/mtk_platform_common/Kbuild
 ccflags-y += -I$(KO_CODE_PATH)/include
 subdir-ccflags-y += -I$(KO_CODE_PATH)/include
 
@@ -310,7 +310,7 @@ CONFIG_MALI_PLATFORM_NAME ?= "devicetree"
 # Kconfig passes in the name with quotes for in-tree builds - remove them.
 MALI_PLATFORM_DIR := $(shell echo $(CONFIG_MALI_PLATFORM_NAME))
 
-include /home/b055nian/Desktop/redmi12kernel6.12/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/platform/$(MALI_PLATFORM_DIR)/Kbuild
+include $(srctree)/drivers/mtk-vendor/drivers/gpu/mediatek/gpu_mali/mali_avalon/mali-r49p1/drivers/gpu/arm/midgard/platform/$(MALI_PLATFORM_DIR)/Kbuild
 
 ifeq ($(CONFIG_MALI_CSF_SUPPORT),y)
     MALI_JIT_PRESSURE_LIMIT_BASE = 0
