@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: GPL-2.0
+#include <linux/i2c.h>
+#include <linux/module.h>
+#include <linux/of.h>
+#include <linux/usb/typec.h>
+#include <linux/workqueue.h>
+
+#define TCPC_VENDOR_ID		0x00
+#define TCPC_ALERT		0x10
+#define TCPC_ROLE_CTRL		0x1A
+#define TCPC_CC_STATUS		0x1D
+#define TCPC_POWER_STATUS	0x1E
+#define TCPC_COMMAND		0x23
+
+#define TCPC_CC_STATUS_CC1_MASK	0x03
+#define TCPC_CC_STATUS_CC2_SHIFT 2
+#define TCPC_CC_STATUS_CC2_MASK	0x0C
+#define TCPC_CC_STATUS_TERM	BIT(4)
+#define TCPC_POWER_VBUS_PRES	BIT(2)
+
+struct fire_husb311 {
+	struct i2c_client *client;
+	struct typec_port *port;
+	struct typec_partner *partner;
+	struct delayed_work poll_work;
+	int last_cc;
+	int last_pwr;
+};
+
+static void fire_husb311_update(struct fire_husb311 *chip)
+{
+	int cc, pwr, alert;
+	u8 cc1, cc2;
+	enum typec_orientation orient = TYPEC_ORIENTATION_NONE;
+	enum typec_role pwr_role = TYPEC_SINK;
+	enum typec_data_role data_role = TYPEC_DEVICE;
+	bool attached;
+
+	alert = i2c_smbus_read_word_data(chip->client, TCPC_ALERT);
+	if (alert > 0)
+		i2c_smbus_write_word_data(chip->client, TCPC_ALERT, alert);
+
+	cc = i2c_smbus_read_byte_data(chip->client, TCPC_CC_STATUS);
+	pwr = i2c_smbus_read_byte_data(chip->client, TCPC_POWER_STATUS);
+	if (cc < 0 || pwr < 0)
+		return;
+
+	if (cc == chip->last_cc && pwr == chip->last_pwr)
+		return;
+
+	chip->last_cc = cc;
+	chip->last_pwr = pwr;
+
+	cc1 = cc & TCPC_CC_STATUS_CC1_MASK;
+	cc2 = (cc & TCPC_CC_STATUS_CC2_MASK) >> TCPC_CC_STATUS_CC2_SHIFT;
+
+	if (cc1 && !cc2)
+		orient = TYPEC_ORIENTATION_NORMAL;
+	else if (cc2 && !cc1)
+		orient = TYPEC_ORIENTATION_REVERSE;
+	else if (cc1 && cc2)
+		orient = TYPEC_ORIENTATION_NORMAL;
+
+	attached = (cc1 != 0 || cc2 != 0 || (pwr & TCPC_POWER_VBUS_PRES));
+	if (attached && !(cc & TCPC_CC_STATUS_TERM) && !(pwr & TCPC_POWER_VBUS_PRES)) {
+		pwr_role = TYPEC_SOURCE;
+		data_role = TYPEC_HOST;
+	}
+
+	typec_set_orientation(chip->port, orient);
+	typec_set_pwr_role(chip->port, pwr_role);
+	typec_set_data_role(chip->port, data_role);
+
+	if (attached && !chip->partner) {
+		struct typec_partner_desc desc = {
+			.accessory = (cc1 == 3 && cc2 == 3) ?
+				     TYPEC_ACCESSORY_AUDIO : TYPEC_ACCESSORY_NONE,
+		};
+		chip->partner = typec_register_partner(chip->port, &desc);
+	} else if (!attached && chip->partner) {
+		typec_unregister_partner(chip->partner);
+		chip->partner = NULL;
+	}
+
+	dev_info(&chip->client->dev, "husb311 cc=0x%02x pwr=0x%02x orient=%d\n",
+		 cc, pwr, orient);
+}
+
+static void fire_husb311_poll(struct work_struct *work)
+{
+	struct fire_husb311 *chip = container_of(work, struct fire_husb311, poll_work.work);
+	fire_husb311_update(chip);
+	schedule_delayed_work(&chip->poll_work, msecs_to_jiffies(300));
+}
+
+static int fire_husb311_probe(struct i2c_client *client)
+{
+	struct fire_husb311 *chip;
+	struct typec_capability cap = { };
+	int vid;
+
+	vid = i2c_smbus_read_word_data(client, TCPC_VENDOR_ID);
+	if (vid < 0)
+		return -ENODEV;
+
+	chip = devm_kzalloc(&client->dev, sizeof(*chip), GFP_KERNEL);
+	if (!chip)
+		return -ENOMEM;
+
+	chip->client = client;
+	chip->last_cc = -1;
+	chip->last_pwr = -1;
+	i2c_set_clientdata(client, chip);
+
+	cap.type = TYPEC_PORT_DRP;
+	cap.data = TYPEC_PORT_DRD;
+	cap.revision = 0x0120;
+	cap.prefer_role = TYPEC_SINK;
+	cap.accessory[0] = TYPEC_ACCESSORY_AUDIO;
+	cap.fwnode = dev_fwnode(&client->dev);
+
+	chip->port = typec_register_port(&client->dev, &cap);
+	if (IS_ERR(chip->port))
+		return PTR_ERR(chip->port);
+
+	i2c_smbus_write_byte_data(client, TCPC_ROLE_CTRL, 0x4A);
+	i2c_smbus_write_byte_data(client, TCPC_COMMAND, 0x99);
+
+	INIT_DELAYED_WORK(&chip->poll_work, fire_husb311_poll);
+	fire_husb311_update(chip);
+	schedule_delayed_work(&chip->poll_work, msecs_to_jiffies(300));
+
+	dev_info(&client->dev, "HUSB311 Type-C port registered (vid=0x%04x)\n", vid);
+	return 0;
+}
+
+static void fire_husb311_remove(struct i2c_client *client)
+{
+	struct fire_husb311 *chip = i2c_get_clientdata(client);
+	cancel_delayed_work_sync(&chip->poll_work);
+	if (chip->partner)
+		typec_unregister_partner(chip->partner);
+	typec_unregister_port(chip->port);
+}
+
+static const struct of_device_id fire_husb311_match[] = {
+	{ .compatible = "mediatek,usb_type_c" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, fire_husb311_match);
+
+static struct i2c_driver fire_husb311_driver = {
+	.driver = {
+		.name = "fire-husb311",
+		.of_match_table = fire_husb311_match,
+	},
+	.probe = fire_husb311_probe,
+	.remove = fire_husb311_remove,
+};
+module_i2c_driver(fire_husb311_driver);
+MODULE_LICENSE("GPL");

@@ -480,6 +480,8 @@ static struct IspWorkqueTable isp_workque[ISP_IRQ_TYPE_AMOUNT] = {
 
 #ifndef CONFIG_MTK_CLKMGR /*CCF*/
 #include <linux/clk.h>
+#include <linux/pm_runtime.h>
+#include <linux/pm_domain.h>
 struct ISP_CLK_STRUCT {
 	struct clk *ISP_SCP_SYS_DIS;
 	struct clk *ISP_SCP_SYS_ISP;
@@ -3967,7 +3969,12 @@ static signed int ISP_DumpDIPReg(void)
 
 static inline void Prepare_Enable_ccf_clock(void)
 {
-	int ret;
+	int ret, i;
+
+	for (i = 0; i < nr_isp_devs; i++) {
+		if (isp_devs && isp_devs[i].dev && pm_runtime_enabled(isp_devs[i].dev))
+			pm_runtime_get_sync(isp_devs[i].dev);
+	}
 	/* must keep this clk open order: CG_SCP_SYS_DIS-> CG_DISP0_SMI_COMMON
 	 * -> CG_SCP_SYS_ISP/CAM -> ISP clk
 	 */
@@ -4035,6 +4042,13 @@ static inline void Disable_Unprepare_ccf_clock(void)
 	clk_disable_unprepare(isp_clk.ISP_SCP_SYS_CAM);
 	clk_disable_unprepare(isp_clk.ISP_SCP_SYS_ISP);
 	clk_disable_unprepare(isp_clk.ISP_SCP_SYS_DIS);
+	{
+		int i;
+		for (i = nr_isp_devs - 1; i >= 0; i--) {
+			if (isp_devs && isp_devs[i].dev && pm_runtime_enabled(isp_devs[i].dev))
+				pm_runtime_put_sync(isp_devs[i].dev);
+		}
+	}
 
 	#ifndef EP_MARK_SMI
 	/* pr_info("disable CG/MTCMOS through SMI CLK API\n"); */
@@ -10274,6 +10288,29 @@ static signed int ISP_probe(struct platform_device *pDev)
 
 	isp_dev = &(isp_devs[nr_isp_devs - 1]);
 	isp_dev->dev = &pDev->dev;
+	pm_runtime_enable(&pDev->dev);
+	if (IS_ERR_OR_NULL(isp_clk.ISP_CAM_CAMTG) && of_property_read_bool(pDev->dev.of_node, "clock-names")) {
+		isp_clk.ISP_IMG_DIP = devm_clk_get_optional(&pDev->dev, "ISP_CLK_IMG_DIP");
+		isp_clk.ISP_CAM_CAMSYS = devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAM");
+		isp_clk.ISP_CAM_CAMTG = devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAMTG");
+		isp_clk.ISP_CAM_SENINF = devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAM_SENINF");
+		isp_clk.ISP_CAM_CAMSV0 = devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAMSV0");
+		isp_clk.ISP_CAM_CAMSV1 = devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAMSV1");
+		isp_clk.ISP_CAM_CAMSV2 = devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAMSV2");
+		pr_info("camera-isp: bound clocks from %s (camtg=%p dip=%p)\n",
+			pDev->dev.of_node->name, isp_clk.ISP_CAM_CAMTG, isp_clk.ISP_IMG_DIP);
+		if (of_property_read_bool(pDev->dev.of_node, "power-domain-names")) {
+			static const char *const pd_names[] = { "pd_disp", "pd_isp", "pd_cam" };
+			int k;
+			for (k = 0; k < ARRAY_SIZE(pd_names); k++) {
+				struct device *pd = dev_pm_domain_attach_by_name(&pDev->dev, pd_names[k]);
+				if (!IS_ERR_OR_NULL(pd)) {
+					pm_runtime_get_sync(pd);
+					pr_info("camera-isp: powered genpd %s\n", pd_names[k]);
+				}
+			}
+		}
+	}
 
 	/* iomap registers */
 	isp_dev->regs = of_iomap(pDev->dev.of_node, 0);
@@ -10401,25 +10438,25 @@ static signed int ISP_probe(struct platform_device *pDev)
 		/*CCF: Grab clock pointer (struct clk*) */
 
 		isp_clk.ISP_SCP_SYS_DIS =
-			devm_clk_get(&pDev->dev, "ISP_SCP_SYS_DIS");
+			devm_clk_get_optional(&pDev->dev, "ISP_SCP_SYS_DIS");
 		isp_clk.ISP_SCP_SYS_ISP =
-			devm_clk_get(&pDev->dev, "ISP_SCP_SYS_ISP");
+			devm_clk_get_optional(&pDev->dev, "ISP_SCP_SYS_ISP");
 		isp_clk.ISP_SCP_SYS_CAM =
-			devm_clk_get(&pDev->dev, "ISP_SCP_SYS_CAM");
+			devm_clk_get_optional(&pDev->dev, "ISP_SCP_SYS_CAM");
 		isp_clk.ISP_IMG_DIP =
-			devm_clk_get(&pDev->dev, "ISP_CLK_IMG_DIP");
+			devm_clk_get_optional(&pDev->dev, "ISP_CLK_IMG_DIP");
 		isp_clk.ISP_CAM_CAMSYS =
-			devm_clk_get(&pDev->dev, "ISP_CLK_CAM");
+			devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAM");
 		isp_clk.ISP_CAM_CAMTG =
-			devm_clk_get(&pDev->dev, "ISP_CLK_CAMTG");
+			devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAMTG");
 		isp_clk.ISP_CAM_SENINF =
-			devm_clk_get(&pDev->dev, "ISP_CLK_CAM_SENINF");
+			devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAM_SENINF");
 		isp_clk.ISP_CAM_CAMSV0 =
-			devm_clk_get(&pDev->dev, "ISP_CLK_CAMSV0");
+			devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAMSV0");
 		isp_clk.ISP_CAM_CAMSV1 =
-			devm_clk_get(&pDev->dev, "ISP_CLK_CAMSV1");
+			devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAMSV1");
 		isp_clk.ISP_CAM_CAMSV2 =
-			devm_clk_get(&pDev->dev, "ISP_CLK_CAMSV2");
+			devm_clk_get_optional(&pDev->dev, "ISP_CLK_CAMSV2");
 
 		if (IS_ERR(isp_clk.ISP_SCP_SYS_DIS)) {
 			LOG_NOTICE("cannot get ISP_SCP_SYS_DIS clock\n");

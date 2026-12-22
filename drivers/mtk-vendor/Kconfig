@@ -249,19 +249,24 @@ config FIRE_MTK_CAMERA
 	default n
 
 config MTK_IMGSENSOR
-	def_bool FIRE_MTK_CAMERA
+	bool "MTK_IMGSENSOR"
+	default n
 
 config MTK_LENS
-	def_bool FIRE_MTK_CAMERA
+	bool "MTK_LENS"
+	default n
 
 config MTK_CAM_CAL
-	def_bool FIRE_MTK_CAMERA
+	bool "MTK_CAM_CAL"
+	default n
 
 config MTK_FLASHLIGHT
-	def_bool FIRE_MTK_CAMERA
+	bool "MTK_FLASHLIGHT"
+	default n
 
 config MTK_FLASHLIGHT_AW3641E
-	def_bool FIRE_MTK_CAMERA
+	bool "MTK_FLASHLIGHT_AW3641E"
+	default n
 
 	def_bool FIRE_MTK_CAMERA
 
@@ -270,7 +275,8 @@ config MTK_FLASHLIGHT_AW3641E
 	def_bool FIRE_MTK_CAMERA
 
 config RT_FLASHLIGHT
-	def_bool FIRE_MTK_CAMERA
+	bool "RT_FLASHLIGHT"
+	default n
 
 config MTK_CAMERA_ISP_RSC_SUPPORT
 	def_bool FIRE_MTK_CAMERA

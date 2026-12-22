@@ -315,7 +315,12 @@ static void fire_bl_work(struct work_struct *work)
 					       level & 0x7);
 		r2 = i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_B_BRT_MSB,
 					       level >> 3);
-		pr_debug("fire-panel: brightness %u (%d %d)\n", level, r1, r2);
+		pr_debug("fire-panel: lm3697 brightness %u (%d %d)\n", level, r1, r2);
+	} else if (ctx->ktd && !ctx->bl_is_lm3697 && !ctx->ktd_off && level) {
+		int r1, r2;
+		r1 = i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_LSB, level & 0x7);
+		r2 = i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MSB, level >> 3);
+		pr_debug("fire-panel: ktd3136 brightness %u (%d %d)\n", level, r1, r2);
 	} else {
 		pr_debug("fire-panel: brightness %u not set (chip %d lm %d off %d)\n",
 		       level, !!ctx->ktd, ctx->bl_is_lm3697, ctx->ktd_off);
@@ -354,7 +359,7 @@ static int fire_bl_led_set(struct led_classdev *cdev,
 	struct lcm *ctx = container_of(cdev, struct lcm, bl_led);
 
 	pr_debug("fire-panel: lcd-backlight %d\n", value);
-	WRITE_ONCE(ctx->bl_level, value * 2047 / 255);
+	WRITE_ONCE(ctx->bl_level, min_t(unsigned int, value, 2047));
 	schedule_work(&ctx->bl_work);
 	return 0;
 }
@@ -371,8 +376,8 @@ static void fire_bl_led_register(struct lcm *ctx)
 		return;
 	}
 	ctx->bl_led.name = "lcd-backlight";
-	ctx->bl_led.max_brightness = 255;
-	ctx->bl_led.brightness = 255;
+	ctx->bl_led.max_brightness = 2047;
+	ctx->bl_led.brightness = 1024;
 	ctx->bl_led.brightness_set_blocking = fire_bl_led_set;
 	ret = devm_led_classdev_register(&pdev->dev, &ctx->bl_led);
 	if (ret)

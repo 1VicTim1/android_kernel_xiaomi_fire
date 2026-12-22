@@ -7169,13 +7169,13 @@ static signed int DIP_probe(struct platform_device *pDev)
 #else
 		/*CCF: Grab clock pointer (struct clk*) */
 		dip_clk.DIP_IMG_LARB9 =
-			devm_clk_get(&pDev->dev, "DIP_CG_IMG_LARB9");
+			devm_clk_get_optional(&pDev->dev, "DIP_CG_IMG_LARB9");
 		dip_clk.DIP_IMG_DIP =
-			devm_clk_get(&pDev->dev, "DIP_CG_IMG_DIP");
+			devm_clk_get_optional(&pDev->dev, "DIP_CG_IMG_DIP");
 		dip_clk.DIP_IMG_DIP_MSS =
-			devm_clk_get(&pDev->dev, "DIP_CG_IMG_DIP_MSS");
+			devm_clk_get_optional(&pDev->dev, "DIP_CG_IMG_DIP_MSS");
 		dip_clk.DIP_IMG_MFB_DIP =
-			devm_clk_get(&pDev->dev, "DIP_CG_IMG_MFB_DIP");
+			devm_clk_get_optional(&pDev->dev, "DIP_CG_IMG_MFB_DIP");
 
 		if (IS_ERR(dip_clk.DIP_IMG_LARB9)) {
 			LOG_ERR("cannot get DIP_IMG_LARB9 clock\n");
@@ -7196,7 +7196,7 @@ static signed int DIP_probe(struct platform_device *pDev)
 
 #if ((MTK_DIP_COUNT == 2) || (MTK_MSF_OFFSET == 1))
 		dip_clk.DIP_IMG_LARB11 =
-			devm_clk_get(&pDev->dev, "DIP_CG_IMG_LARB11");
+			devm_clk_get_optional(&pDev->dev, "DIP_CG_IMG_LARB11");
 		if (IS_ERR(dip_clk.DIP_IMG_LARB11)) {
 			LOG_ERR("cannot get DIP_IMG_LARB11 clock\n");
 			return PTR_ERR(dip_clk.DIP_IMG_LARB11);
@@ -7204,7 +7204,7 @@ static signed int DIP_probe(struct platform_device *pDev)
 #endif
 #if (MTK_DIP_COUNT == 2)
 		dip_clk.DIP_IMG_DIP2 =
-			devm_clk_get(&pDev->dev, "DIP_CG_IMG_DIP2");
+			devm_clk_get_optional(&pDev->dev, "DIP_CG_IMG_DIP2");
 		if (IS_ERR(dip_clk.DIP_IMG_DIP2)) {
 			LOG_ERR("cannot get DIP_IMG_DIP2 clock\n");
 			return PTR_ERR(dip_clk.DIP_IMG_DIP2);

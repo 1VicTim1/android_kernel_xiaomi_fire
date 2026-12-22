@@ -217,6 +217,12 @@ static long dma_heap_ioctl(struct file *file, unsigned int ucmd,
 	switch (kcmd) {
 	case DMA_HEAP_IOCTL_ALLOC:
 		ret = dma_heap_ioctl_allocate(file, kdata);
+		{
+			struct dma_heap_allocation_data *d = (void *)kdata;
+			struct dma_heap *h = file->private_data;
+			pr_info("dma_heap_dbg: %s heap=%s len=%llu fdfl=0x%x hfl=0x%llx ret=%d\n",
+				current->comm, h->name, d->len, d->fd_flags, d->heap_flags, ret);
+		}
 		break;
 	default:
 		ret = -ENOTTY;

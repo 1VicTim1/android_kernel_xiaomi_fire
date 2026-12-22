@@ -192,6 +192,9 @@ static const struct mfd_cell mt6358_devs[] = {
 		.name = "mt6358-sound",
 		.of_compatible = "mediatek,mt6358-sound"
 	}, {
+		.name = "mt6358-accdet",
+		.of_compatible = "mediatek,mt6358-accdet"
+	}, {
 		.name = "mt6358-keys",
 		.num_resources = ARRAY_SIZE(mt6358_keys_resources),
 		.resources = mt6358_keys_resources,

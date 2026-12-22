@@ -290,15 +290,21 @@ static int nfc_parse_dt(struct device *dev,
     struct device_node *np = dev->of_node;
 
     data->irq_gpio = of_get_named_gpio(np, "nxp,pn557-irq", 0);
-    if ((!gpio_is_valid(data->irq_gpio)))
+    if (!gpio_is_valid(data->irq_gpio))
+            data->irq_gpio = of_get_named_gpio(np, "qcom,nq-irq", 0);
+    if (!gpio_is_valid(data->irq_gpio))
             return -EINVAL;
 
     data->ven_gpio = of_get_named_gpio(np, "nxp,pn557-ven", 0);
-    if ((!gpio_is_valid(data->ven_gpio)))
+    if (!gpio_is_valid(data->ven_gpio))
+            data->ven_gpio = of_get_named_gpio(np, "qcom,nq-ven", 0);
+    if (!gpio_is_valid(data->ven_gpio))
             return -EINVAL;
 
     data->firm_gpio = of_get_named_gpio(np, "nxp,pn557-fw-dwnld", 0);
-    if ((!gpio_is_valid(data->firm_gpio)))
+    if (!gpio_is_valid(data->firm_gpio))
+            data->firm_gpio = of_get_named_gpio(np, "qcom,nq-firm", 0);
+    if (!gpio_is_valid(data->firm_gpio))
             return -EINVAL;
 
     //required for old platform only
@@ -418,7 +424,7 @@ static int nfc_probe(struct i2c_client *client)
     spin_lock_init(&nfc_dev->irq_enabled_lock);
 
     nfc_dev->nfc_device.minor = MISC_DYNAMIC_MINOR;
-    nfc_dev->nfc_device.name = "pn557";
+    nfc_dev->nfc_device.name = "nq-nci";
     nfc_dev->nfc_device.fops = &nfc_dev_fops;
 
     ret = misc_register(&nfc_dev->nfc_device);

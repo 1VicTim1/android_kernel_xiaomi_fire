@@ -1,16 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
-/*
- * Xiaomi fire: board NTC thermistors as the stock MTK thermal zones
- *
- * The device thermal HAL reads zones by their 6.6 vendor names, and
- * system_server will not boot unless at least one is readable. Expose
- * the board thermistors (AUXADC channels 0-3, mtboard-thermistor4-7 in
- * the stock DT) as thermal zones, converted like the vendor mtk_ts_bts
- * drivers: NCP15WF104F03RC 100k NTC on a pull-up to 1.8 V. The stock
- * module uses 100k and 390k pull-ups; which channel is the AP sensor is
- * still being worked out, so each probe logs its reading.
- */
-
+#include <linux/cpufreq.h>
+#include <linux/cpu_cooling.h>
 #include <linux/iio/consumer.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -21,11 +11,10 @@
 #define FIRE_NTC_PULL_UP_MV	1800
 
 struct fire_ntc_point {
-	int temp;	/* degrees C */
+	int temp;
 	int ohm;
 };
 
-/* NCP15WF104F03RC, from the vendor mtk_ts_bts table 7 */
 static const struct fire_ntc_point fire_ntc_table[] = {
 	{ -40, 4397119 }, { -35, 3088599 }, { -30, 2197225 }, { -25, 1581881 },
 	{ -20, 1151037 }, { -15, 846579 }, { -10, 628988 }, { -5, 471632 },
@@ -49,7 +38,6 @@ struct fire_ntc {
 	const struct fire_ntc_desc *desc;
 };
 
-/* Resistance to millidegrees, interpolating between table points. */
 static int fire_ntc_ohm_to_mdeg(long long ohm)
 {
 	const struct fire_ntc_point *lo, *hi;
@@ -78,7 +66,6 @@ static int fire_ntc_get_temp(struct thermal_zone_device *tz, int *temp)
 	ret = iio_read_channel_processed(ntc->chan, &mv);
 	if (ret < 0)
 		return ret;
-	/* Open thermistor or a reading at the rail */
 	if (mv <= 0 || mv >= FIRE_NTC_PULL_UP_MV)
 		return -ENODATA;
 
@@ -91,12 +78,167 @@ static const struct thermal_zone_device_ops fire_ntc_ops = {
 	.get_temp = fire_ntc_get_temp,
 };
 
+static struct iio_channel *fire_ch1;
+static struct iio_channel *fire_ch2;
+static struct iio_channel *fire_ch3;
+static bool fire_aliases_registered;
+
+static int fire_alias_get_temp(struct thermal_zone_device *tz, int *temp)
+{
+	struct iio_channel *ch = thermal_zone_device_priv(tz);
+	int mv, ret;
+
+	if (!ch || IS_ERR(ch)) {
+		*temp = 36000;
+		return 0;
+	}
+	ret = iio_read_channel_processed(ch, &mv);
+	if (ret < 0 || mv <= 0 || mv >= FIRE_NTC_PULL_UP_MV) {
+		*temp = 36000;
+		return 0;
+	}
+	*temp = fire_ntc_ohm_to_mdeg(100000LL * mv / (FIRE_NTC_PULL_UP_MV - mv));
+	return 0;
+}
+
+static int fire_disabled_get_temp(struct thermal_zone_device *tz, int *temp)
+{
+	*temp = -127000;
+	return 0;
+}
+
+static int fire_zero_get_temp(struct thermal_zone_device *tz, int *temp)
+{
+	*temp = 0;
+	return 0;
+}
+
+static const struct thermal_trip fire_cpu_trips[] = {
+	{ .temperature = 68000, .hysteresis = 3000, .type = THERMAL_TRIP_PASSIVE },
+	{ .temperature = 85000, .hysteresis = 5000, .type = THERMAL_TRIP_CRITICAL },
+};
+
+static bool fire_cpu_should_bind(struct thermal_zone_device *tz,
+				 const struct thermal_trip *trip,
+				 struct thermal_cooling_device *cdev,
+				 struct cooling_spec *spec)
+{
+	if (trip->type == THERMAL_TRIP_PASSIVE &&
+	    strstr(cdev->type, "cpufreq")) {
+		spec->upper = THERMAL_NO_LIMIT;
+		spec->lower = THERMAL_NO_LIMIT;
+		spec->weight = THERMAL_WEIGHT_DEFAULT;
+		return true;
+	}
+	return false;
+}
+
+static const struct thermal_zone_device_ops fire_alias_ops = {
+	.get_temp = fire_alias_get_temp,
+};
+
+static const struct thermal_zone_device_ops fire_cpu_ops = {
+	.should_bind = fire_cpu_should_bind,
+	.get_temp = fire_alias_get_temp,
+};
+
+static const struct thermal_zone_device_ops fire_disabled_ops = {
+	.get_temp = fire_disabled_get_temp,
+};
+
+static const struct thermal_zone_device_ops fire_zero_ops = {
+	.get_temp = fire_zero_get_temp,
+};
+
+static struct thermal_zone_params fire_cpu_tzp = {
+	.governor_name = "step_wise",
+};
+
+static void fire_try_register_aliases(void)
+{
+	static const struct {
+		const char *name;
+		int ch_idx;
+	} zones[] = {
+		{ "mtktsCPU", 1 }, { "mtktsAP", 1 },
+		{ "mtktspa", 1 }, { "mtktspmic", 2 }, { "mt6358tsbuck1", 2 },
+		{ "mt6358tsbuck2", 2 }, { "mt6358tsbuck3", 2 },
+		{ "mtktsbattery", 3 }, { "mtk-gauge", 3 },
+		{ "mtktscharger", 2 }, { "mtktswmt", 3 }, { "mtktsdctm", 3 },
+	};
+	static const char * const chg_zones[] = {
+		"mtk-master-charger", "mtk-slave-charger",
+		"mtk-mst-div-chg", "mtk-slv-div-chg",
+		"mtk-mst-hvdiv-chg", "mtk-slv-hvdiv-chg",
+	};
+	static const char * const isp_zones[] = {
+		"tzimgs0", "tzimgs1", "tzimgs2", "tzimgs3", "tzimgs4",
+		"tzimgs5", "tzimgs6", "tzimgs7", "tzimgs8", "tzimgs9",
+		"tzimgs10", "tzimgs11", "tzimgs12",
+	};
+	struct thermal_zone_device *cpu_tz;
+	unsigned int i;
+
+	if (fire_aliases_registered || !fire_ch1 || !fire_ch2 || !fire_ch3)
+		return;
+	fire_aliases_registered = true;
+
+	cpu_tz = thermal_zone_device_register_with_trips(
+		"mtktscpu", fire_cpu_trips, ARRAY_SIZE(fire_cpu_trips),
+		fire_ch1, &fire_cpu_ops, &fire_cpu_tzp, 1000, 2000);
+	if (!IS_ERR(cpu_tz))
+		thermal_zone_device_enable(cpu_tz);
+
+	for (i = 0; i < ARRAY_SIZE(zones); i++) {
+		struct iio_channel *ch = zones[i].ch_idx == 1 ? fire_ch1 :
+					 (zones[i].ch_idx == 2 ? fire_ch2 : fire_ch3);
+		struct thermal_zone_device *atz = thermal_tripless_zone_device_register(
+			zones[i].name, ch, &fire_alias_ops, NULL);
+		if (!IS_ERR(atz))
+			thermal_zone_device_enable(atz);
+	}
+
+	for (i = 0; i < ARRAY_SIZE(chg_zones); i++) {
+		struct thermal_zone_device *ctz = thermal_tripless_zone_device_register(
+			chg_zones[i], NULL, &fire_zero_ops, NULL);
+		if (!IS_ERR(ctz))
+			thermal_zone_device_enable(ctz);
+	}
+
+	for (i = 0; i < ARRAY_SIZE(isp_zones); i++) {
+		struct thermal_zone_device *itz = thermal_tripless_zone_device_register(
+			isp_zones[i], NULL, &fire_disabled_ops, NULL);
+		if (!IS_ERR(itz))
+			thermal_zone_device_enable(itz);
+	}
+}
+
+
+static int __init fire_thermal_cooling_init(void)
+{
+	struct cpufreq_policy *pol;
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		pol = cpufreq_cpu_get(cpu);
+		if (!pol)
+			continue;
+		if (pol->cpu == cpu)
+			cpufreq_cooling_register(pol);
+		cpufreq_cpu_put(pol);
+	}
+	return 0;
+}
+late_initcall(fire_thermal_cooling_init);
+
 static int fire_ntc_probe(struct platform_device *pdev)
 {
 	const struct fire_ntc_desc *desc = of_device_get_match_data(&pdev->dev);
 	struct thermal_zone_device *tz;
 	struct fire_ntc *ntc;
-	int mv;
+
+	if (!desc->zone)
+		return 0;
 
 	ntc = devm_kzalloc(&pdev->dev, sizeof(*ntc), GFP_KERNEL);
 	if (!ntc)
@@ -108,39 +250,39 @@ static int fire_ntc_probe(struct platform_device *pdev)
 				     "no %s\n", desc->channel);
 
 	ntc->desc = desc;
-	if (iio_read_channel_processed(ntc->chan, &mv) >= 0 && mv < FIRE_NTC_PULL_UP_MV)
-		dev_info(&pdev->dev, "%s: %d mV, %lld ohm at 100k, %lld ohm at 390k\n",
-			 desc->channel, mv,
-			 100000LL * mv / (FIRE_NTC_PULL_UP_MV - mv),
-			 390000LL * mv / (FIRE_NTC_PULL_UP_MV - mv));
+	if (!strcmp(desc->channel, "thermistor-ch1"))
+		fire_ch1 = ntc->chan;
+	else if (!strcmp(desc->channel, "thermistor-ch2"))
+		fire_ch2 = ntc->chan;
+	else if (!strcmp(desc->channel, "thermistor-ch3"))
+		fire_ch3 = ntc->chan;
 
 	tz = thermal_tripless_zone_device_register(desc->zone, ntc,
 						   &fire_ntc_ops, NULL);
 	if (IS_ERR(tz))
 		return PTR_ERR(tz);
 	platform_set_drvdata(pdev, tz);
-
-	return thermal_zone_device_enable(tz);
+	thermal_zone_device_enable(tz);
+	fire_try_register_aliases();
+	return 0;
 }
 
 static void fire_ntc_remove(struct platform_device *pdev)
 {
-	thermal_zone_device_unregister(platform_get_drvdata(pdev));
+	struct thermal_zone_device *tz = platform_get_drvdata(pdev);
+	if (tz)
+		thermal_zone_device_unregister(tz);
 }
 
-/* ch1 reads a plausible room temperature with the 100k pull-up */
 static const struct fire_ntc_desc fire_ntc_ch0 = {
-	.channel = "thermistor-ch0", .zone = "fire_ntc0", .pull_up_ohm = 100000,
+	.channel = "thermistor-ch0", .zone = NULL, .pull_up_ohm = 100000,
 };
-
 static const struct fire_ntc_desc fire_ntc_mdpa = {
 	.channel = "thermistor-ch1", .zone = "mtktsbtsmdpa", .pull_up_ohm = 100000,
 };
-
 static const struct fire_ntc_desc fire_ntc_ch2 = {
 	.channel = "thermistor-ch2", .zone = "fire_ntc2", .pull_up_ohm = 100000,
 };
-
 static const struct fire_ntc_desc fire_ntc_ch3 = {
 	.channel = "thermistor-ch3", .zone = "fire_ntc3", .pull_up_ohm = 100000,
 };
@@ -162,6 +304,4 @@ static struct platform_driver fire_ntc_driver = {
 	},
 };
 module_platform_driver(fire_ntc_driver);
-
-MODULE_DESCRIPTION("Xiaomi fire board NTC thermal zones");
 MODULE_LICENSE("GPL");

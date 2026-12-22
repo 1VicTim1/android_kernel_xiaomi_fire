@@ -51,7 +51,7 @@ struct fire_battery {
 	struct iio_dev *adc;
 	struct power_supply *bat, *usb;
 	struct delayed_work work;
-	int vbat_mv, vcdt_mv;
+	int vbat_mv, vcdt_mv, temp_dc;
 	int ma;			/* gauge current, + while charging */
 	bool have_gauge;
 	int charge;		/* 0.1 mAh left */
@@ -110,6 +110,30 @@ static void fire_battery_anchor(struct fire_battery *fb, int car, int charge)
 	fb->car_ref = car;
 }
 
+static int fire_bat_ntc_dc(int mv)
+{
+	static const struct { int dc; int ohm; } tbl[] = {
+		{ -200, 1151037 }, { -100, 628988 }, { 0, 357012 }, { 100, 209710 },
+		{ 150, 162651 }, { 200, 127080 }, { 250, 100000 }, { 300, 79222 },
+		{ 350, 63167 }, { 400, 50677 }, { 450, 40904 }, { 500, 33195 },
+		{ 550, 27091 }, { 600, 22224 },
+	};
+	long long ohm;
+	unsigned int i;
+
+	if (mv <= 0 || mv >= 1800)
+		return 250;
+	ohm = 33000LL * mv / (1800 - mv);
+	if (ohm >= tbl[0].ohm)
+		return tbl[0].dc;
+	for (i = 1; i < ARRAY_SIZE(tbl); i++) {
+		if (ohm >= tbl[i].ohm)
+			return tbl[i - 1].dc + (int)div64_s64((tbl[i - 1].ohm - ohm) *
+				(tbl[i].dc - tbl[i - 1].dc), tbl[i - 1].ohm - tbl[i].ohm);
+	}
+	return 600;
+}
+
 static void fire_battery_update(struct fire_battery *fb)
 {
 	struct fire_charger_state st;
@@ -120,6 +144,10 @@ static void fire_battery_update(struct fire_battery *fb)
 		fb->vbat_mv = mv;
 	if (!fire_adc_mv(fb->adc, MT6358_AUXADC_VCDT, &mv))
 		fb->vcdt_mv = mv;
+	if (!fire_adc_mv(fb->adc, MT6358_AUXADC_BAT_TEMP, &mv))
+		fb->temp_dc = fire_bat_ntc_dc(mv);
+	else
+		fb->temp_dc = 250;
 
 	if (fire_gauge_read(&ma, &car))
 		return;
@@ -244,6 +272,9 @@ static int fire_bat_get(struct power_supply *psy, enum power_supply_property psp
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		val->intval = fb->vbat_mv * 1000;
 		break;
+	case POWER_SUPPLY_PROP_TEMP:
+		val->intval = fb->temp_dc;
+		break;
 	case POWER_SUPPLY_PROP_CAPACITY:
 		val->intval = fire_battery_capacity(fb);
 		break;
@@ -277,6 +308,7 @@ static const enum power_supply_property fire_bat_props[] = {
 	POWER_SUPPLY_PROP_HEALTH,
 	POWER_SUPPLY_PROP_TECHNOLOGY,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
+	POWER_SUPPLY_PROP_TEMP,
 	POWER_SUPPLY_PROP_CURRENT_NOW,
 	POWER_SUPPLY_PROP_CAPACITY,
 	POWER_SUPPLY_PROP_CHARGE_COUNTER,

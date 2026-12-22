@@ -4662,9 +4662,9 @@ static signed int DIP_probe(struct platform_device *pDev)
 #else
 		/*CCF: Grab clock pointer (struct clk*) */
 		dip_clk.DIP_IMG_LARB5 =
-			devm_clk_get(&pDev->dev, "DIP_CG_IMG_LARB5");
+			devm_clk_get_optional(&pDev->dev, "DIP_CG_IMG_LARB5");
 		dip_clk.DIP_IMG_DIP =
-			devm_clk_get(&pDev->dev, "DIP_CG_IMG_DIP");
+			devm_clk_get_optional(&pDev->dev, "DIP_CG_IMG_DIP");
 
 		if (IS_ERR(dip_clk.DIP_IMG_LARB5)) {
 			LOG_ERR("cannot get DIP_IMG_LARB5 clock\n");
