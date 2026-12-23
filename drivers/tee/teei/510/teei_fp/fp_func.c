@@ -134,7 +134,10 @@ static long fp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		teei_cpus_write_lock();
 #endif
 
-		ret  = send_fp_command((void *)arg, args_len + 16);
+		ret = send_fp_command((void *)arg, args_len + 16);
+		if (args_len > SZ_512K - 16)
+			pr_info_once("teei_fp: large command len=%u result=%d\n",
+				     args_len, ret);
 
 #ifdef DYNAMIC_SET_PRIORITY
 		teei_cpus_write_unlock();

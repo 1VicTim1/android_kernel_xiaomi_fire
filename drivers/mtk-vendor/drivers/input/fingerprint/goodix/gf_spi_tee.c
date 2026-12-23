@@ -1,3 +1,4 @@
+#include <linux/pm_runtime.h>
 #include <linux/pinctrl/consumer.h>
 /*
  * Copyright (C) 2013-2016, Shenzhen Huiding Technology Co., Ltd.
@@ -133,7 +134,7 @@ int gf_spi_read_bytes(struct gf_device *gf_dev, u16 addr, u32 data_len, u8 *rx_b
 
 struct regulator *buck;
 /* for netlink use */
-static int pid = 0;
+static u32 gf_portid;
 
 static u8 g_vendor_id = 0;
 
@@ -365,35 +366,52 @@ static void gf_hw_power_enable(struct gf_device *gf_dev, u8 onoff)
 	}
 }
 
-static void gf_spi_clk_enable(struct gf_device *gf_dev, u8 bonoff)
+/*
+ * The TEE accesses SPI0 without submitting a Linux SPI message. Keep the
+ * same runtime PM reference as the SPI core for the HAL's clock interval.
+ * Goodix exposes a single device and treats clock requests as on/off.
+ */
+static DEFINE_MUTEX(gf_pm_lock);
+static struct device *gf_pm_controller;
+static unsigned int gf_open_files;
+
+static int gf_set_spi_pm_locked(struct gf_device *gf_dev, bool enable)
 {
-	static int count = 0;
-	gf_dev->spi = goodix_dev.spi;
+	struct device *controller;
+	int ret;
 
-	pr_err("%s enter. line:%d. \n", __func__,__LINE__);
-#ifdef CONFIG_MTK_CLKMGR
-        if (bonoff && (count == 0)) {
-                gf_debug(DEBUG_LOG, "%s, start to enable spi clk && count = %d.\n", __func__, count);
-                enable_clock(MT_CG_PERI_SPI0, "spi");
-                count = 1;
-        } else if ((count > 0) && (bonoff == 0)) {
-                gf_debug(DEBUG_LOG, "%s, start to disable spi clk&& count = %d.\n", __func__, count);
-                disable_clock(MT_CG_PERI_SPI0, "spi");
-                count = 0;
-    }
-#else
+	lockdep_assert_held(&gf_pm_lock);
+	if (enable == !!gf_pm_controller)
+		return 0;
 
-
-	if (bonoff && (count == 0)) {
-		pr_err("%s line:%d enable spi clk\n", __func__,__LINE__);
-		mt_spi_enable_master_clk(gf_dev->spi);
-		count = 1;
-	} else if ((count > 0) && (bonoff == 0)) {
-		pr_err("%s line:%d disable spi clk\n", __func__,__LINE__);
-		mt_spi_disable_master_clk(gf_dev->spi);
-		count = 0;
+	if (!enable) {
+		controller = gf_pm_controller;
+		gf_pm_controller = NULL;
+		pm_runtime_put(controller);
+		put_device(controller);
+		return 0;
 	}
-#endif
+
+	if (!gf_dev->spi || !gf_dev->spi->controller->dev.parent)
+		return -ENODEV;
+
+	controller = get_device(gf_dev->spi->controller->dev.parent);
+	ret = pm_runtime_resume_and_get(controller);
+	if (ret < 0) {
+		dev_err_ratelimited(controller, "goodix_fp: SPI resume failed: %d\n", ret);
+		put_device(controller);
+		return ret;
+	}
+
+	gf_pm_controller = controller;
+	dev_info_once(controller, "goodix_fp: SPI runtime PM active\n");
+	return 0;
+}
+
+static int gf_spi_clk_enable(struct gf_device *gf_dev, u8 enable)
+{
+	guard(mutex)(&gf_pm_lock);
+	return gf_set_spi_pm_locked(gf_dev, enable);
 }
 
 static void gf_bypass_flash_gpio_cfg(void)
@@ -470,74 +488,47 @@ static void gf_disable_irq(struct gf_device *gf_dev)
 /* -------------------------------------------------------------------- */
 static void gf_netlink_send(struct gf_device *gf_dev, const int command)
 {
-	struct nlmsghdr *nlh = NULL;
-	struct sk_buff *skb = NULL;
+	struct nlmsghdr *nlh;
+	struct sk_buff *skb;
+	u32 portid = READ_ONCE(gf_portid);
 	int ret;
 
-	gf_debug(INFO_LOG, "[%s] : enter, send command %d\n", __func__, command);
-	if (NULL == gf_dev->nl_sk) {
-		gf_debug(ERR_LOG, "[%s] : invalid socket\n", __func__);
+	if (!gf_dev->nl_sk || !portid) {
+		pr_warn_ratelimited("goodix_fp: no netlink listener for event %d\n", command);
 		return;
 	}
 
-	if (0 == pid) {
-		gf_debug(ERR_LOG, "[%s] : invalid native process pid\n", __func__);
+	skb = nlmsg_new(MAX_NL_MSG_LEN, GFP_ATOMIC);
+	if (!skb)
 		return;
-	}
-
-	/*alloc data buffer for sending to native*/
-	/*malloc data space at least 1500 bytes, which is ethernet data length*/
-	skb = alloc_skb(MAX_NL_MSG_LEN, GFP_ATOMIC);
-	if (skb == NULL) {
-		return;
-	}
 
 	nlh = nlmsg_put(skb, 0, 0, 0, MAX_NL_MSG_LEN, 0);
 	if (!nlh) {
-		gf_debug(ERR_LOG, "[%s] : nlmsg_put failed\n", __func__);
 		kfree_skb(skb);
 		return;
 	}
 
-	NETLINK_CB(skb).portid = 0;
-	NETLINK_CB(skb).dst_group = 0;
-
-	*(char *)NLMSG_DATA(nlh) = command;
-	ret = netlink_unicast(gf_dev->nl_sk, skb, pid, MSG_DONTWAIT);
-	if (ret == 0) {
-		gf_debug(ERR_LOG, "[%s] : send failed\n", __func__);
-		return;
-	}
-
-	gf_debug(INFO_LOG, "[%s] : send done, data length is %d\n", __func__, ret);
+	/* Keep the fixed-size Goodix HAL ABI, including zeroed padding. */
+	memset(nlmsg_data(nlh), 0, MAX_NL_MSG_LEN);
+	*(u8 *)nlmsg_data(nlh) = command;
+	ret = nlmsg_unicast(gf_dev->nl_sk, skb, portid);
+	if (ret < 0)
+		pr_warn_ratelimited("goodix_fp: netlink event %d failed: %d\n",
+				    command, ret);
+	else if (command == GF_NETLINK_IRQ)
+		pr_info_once("goodix_fp: first IRQ queued to HAL socket\n");
 }
 
-static void gf_netlink_recv(struct sk_buff *__skb)
+static void gf_netlink_recv(struct sk_buff *skb)
 {
-	struct sk_buff *skb = NULL;
-	struct nlmsghdr *nlh = NULL;
-	char str[128];
+	u32 portid = NETLINK_CB(skb).portid;
 
-	gf_debug(INFO_LOG, "[%s] : enter \n", __func__);
-
-	skb = skb_get(__skb);
-	if (skb == NULL) {
-		gf_debug(ERR_LOG, "[%s] : skb_get return NULL\n", __func__);
+	/* Registration needs only the sending socket, not its payload. */
+	if (skb->len < NLMSG_HDRLEN || !portid)
 		return;
-	}
 
-	/* presume there is 5byte payload at leaset */
-	if (skb->len >= NLMSG_SPACE(0)) {
-		nlh = nlmsg_hdr(skb);
-		memcpy(str, NLMSG_DATA(nlh), sizeof(str));
-		pid = nlh->nlmsg_pid;
-		gf_debug(INFO_LOG, "[%s] : pid: %d, msg: %s\n", __func__, pid, str);
-
-	} else {
-		gf_debug(ERR_LOG, "[%s] : not enough data length\n", __func__);
-	}
-
-	kfree_skb(skb);
+	WRITE_ONCE(gf_portid, portid);
+	pr_info_ratelimited("goodix_fp: netlink listener registered\n");
 }
 
 static int gf_netlink_init(struct gf_device *gf_dev)
@@ -836,6 +827,7 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 		gf_dev->sig_count = 0;
 		gf_dev->system_status = 1;
+		pr_info_ratelimited("goodix_fp: init IRQ %d result %d\n", gf_dev->irq, retval);
 
 		gf_debug(INFO_LOG, "%s: gf init finished======\n", __func__);
 		break;
@@ -889,12 +881,14 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 	case GF_IOC_ENABLE_SPI_CLK:
 		printk("%s: GF_IOC_ENABLE_SPI_CLK ======\n", __func__);
-		gf_spi_clk_enable(gf_dev, 1);
+		retval = gf_spi_clk_enable(gf_dev, 1);
+		if (!retval)
+			pr_info_once("goodix_fp: HAL requested SPI clock\n");
 		break;
 
 	case GF_IOC_DISABLE_SPI_CLK:
 		printk("%s: GF_IOC_DISABLE_SPI_CLK ======\n", __func__);
-		gf_spi_clk_enable(gf_dev, 0);
+		retval = gf_spi_clk_enable(gf_dev, 0);
 		break;
 
 	case GF_IOC_ENABLE_POWER:
@@ -1267,6 +1261,9 @@ static int gf_open(struct inode *inode, struct file *filp)
 	mutex_unlock(&device_list_lock);
 
 	if (status == 0) {
+		mutex_lock(&gf_pm_lock);
+		gf_open_files++;
+		mutex_unlock(&gf_pm_lock);
 		filp->private_data = gf_dev;
 		nonseekable_open(inode, filp);
 		gf_debug(INFO_LOG, "%s, Success to open device. irq = %d\n", __func__, gf_dev->irq);
@@ -1286,6 +1283,12 @@ static int gf_release(struct inode *inode, struct file *filp)
 	gf_dev = filp->private_data;
 	if (gf_dev->irq)
 		gf_disable_irq(gf_dev);
+	mutex_lock(&gf_pm_lock);
+	if (gf_open_files && !--gf_open_files) {
+		WRITE_ONCE(gf_portid, 0);
+		gf_set_spi_pm_locked(gf_dev, false);
+	}
+	mutex_unlock(&gf_pm_lock);
 	gf_dev->need_update = 0;
 	FUNC_EXIT();
 	return status;
@@ -2288,7 +2291,9 @@ static int check_hwid(struct spi_device *spi)
 		status = -ENOMEM;
 		goto err_buf;
 	}
-	gf_spi_clk_enable(gf_dev, 1);
+	status = gf_spi_clk_enable(gf_dev, 1);
+	if (status < 0)
+		goto err_buf;
 
 	do {
 		retry ++;
