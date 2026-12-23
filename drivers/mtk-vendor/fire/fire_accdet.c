@@ -60,14 +60,31 @@ static ssize_t name_show(struct device *dev, struct device_attribute *attr, char
 	return sysfs_emit(buf, "h2w\n");
 }
 
-static ssize_t state_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t h2w_state_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct fire_accdet *ad = dev_get_drvdata(dev);
 	return sysfs_emit(buf, "%d\n", ad->last_state > 0 ? ad->last_state : 0);
 }
 
 static DEVICE_ATTR_RO(name);
-static DEVICE_ATTR_RO(state);
+static DEVICE_ATTR(state, 0444, h2w_state_show, NULL);
+
+/* The MediaTek audio HAL reads the driver's state when connecting a port.
+ * Fire has one analog jack. Publish its debounced h2w value before EV_SW.
+ */
+static int fire_jack_state;
+
+static ssize_t state_show(struct device_driver *drv, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", READ_ONCE(fire_jack_state));
+}
+static DRIVER_ATTR_RO(state);
+
+static struct attribute *fire_accdet_attrs[] = {
+	&driver_attr_state.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(fire_accdet);
 
 static struct attribute *h2w_attrs[] = {
 	&dev_attr_name.attr,
@@ -160,6 +177,11 @@ static void fire_accdet_report_h2w(struct fire_accdet *ad, int state)
 	char state_buf[24];
 	char *envp[3] = { name_buf, state_buf, NULL };
 
+	/* Report one coherent jack state to Android InputReader as well as h2w. */
+	input_report_switch(ad->input, SW_HEADPHONE_INSERT, state != 0);
+	input_report_switch(ad->input, SW_MICROPHONE_INSERT, state == 1);
+	input_sync(ad->input);
+
 	if (ad->h2w_dev) {
 		snprintf(state_buf, sizeof(state_buf), "SWITCH_STATE=%d", state);
 		kobject_uevent_env(&ad->h2w_dev->kobj, KOBJ_CHANGE, envp);
@@ -196,6 +218,7 @@ static void fire_accdet_poll(struct work_struct *work)
 	}
 
 	if (ad->stable_ticks >= 2 && raw_state != ad->last_state) {
+		WRITE_ONCE(fire_jack_state, raw_state);
 		ad->last_state = raw_state;
 		dev_info(ad->dev, "h2w state -> %d (state_rg=0x%x)\n", raw_state, state_rg);
 		fire_accdet_report_h2w(ad, raw_state);
@@ -232,6 +255,8 @@ static int fire_accdet_probe(struct platform_device *pdev)
 
 	ad->input->name = "mtk-kpd";
 	ad->input->id.bustype = BUS_HOST;
+	input_set_capability(ad->input, EV_SW, SW_HEADPHONE_INSERT);
+	input_set_capability(ad->input, EV_SW, SW_MICROPHONE_INSERT);
 	input_set_capability(ad->input, EV_KEY, KEY_MEDIA);
 	input_set_capability(ad->input, EV_KEY, KEY_VOLUMEUP);
 	input_set_capability(ad->input, EV_KEY, KEY_VOLUMEDOWN);
@@ -266,6 +291,7 @@ static void fire_accdet_remove(struct platform_device *pdev)
 {
 	struct fire_accdet *ad = platform_get_drvdata(pdev);
 	cancel_delayed_work_sync(&ad->poll_work);
+	WRITE_ONCE(fire_jack_state, 0);
 	if (ad->h2w_dev)
 		device_unregister(ad->h2w_dev);
 	if (!IS_ERR_OR_NULL(ad->switch_class))
@@ -279,11 +305,19 @@ static const struct of_device_id fire_accdet_match[] = {
 };
 MODULE_DEVICE_TABLE(of, fire_accdet_match);
 
+static const struct platform_device_id fire_accdet_ids[] = {
+	{ "mt6358-accdet" },
+	{ }
+};
+MODULE_DEVICE_TABLE(platform, fire_accdet_ids);
+
 static struct platform_driver fire_accdet_driver = {
+	.id_table = fire_accdet_ids,
 	.probe = fire_accdet_probe,
 	.remove = fire_accdet_remove,
 	.driver = {
-		.name = "mt6358-accdet",
+		.name = "pmic-codec-accdet",
+		.groups = fire_accdet_groups,
 		.of_match_table = fire_accdet_match,
 	},
 };
