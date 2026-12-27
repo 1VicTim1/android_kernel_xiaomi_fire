@@ -405,16 +405,16 @@ const struct ISR_TABLE IRQ_CB_TBL[ISP_IRQ_TYPE_AMOUNT] = {
  * Remider: Add "mediatek,dip1" node manually in .dtsi
  */
 static const struct of_device_id isp_of_ids[] = {
-	{ .compatible = "mediatek,imgsys", },
-	{ .compatible = "mediatek,dip1", },
-	{ .compatible = "mediatek,camsys", },
-	{ .compatible = "mediatek,cam1", },
-	{ .compatible = "mediatek,cam2", },
-	{ .compatible = "mediatek,cam3", },
-	{ .compatible = "mediatek,camsv1", },
-	{ .compatible = "mediatek,camsv2", },
-	{ .compatible = "mediatek,camsv3", },
-	{ .compatible = "mediatek,camsv4", },
+	[ISP_IMGSYS_CONFIG_IDX] =	{ .compatible = "mediatek,imgsys", },
+	[ISP_DIP_A_IDX] =	{ .compatible = "mediatek,dip1", },
+	[ISP_CAMSYS_CONFIG_IDX] =	{ .compatible = "mediatek,camsys", },
+	[ISP_UNI_A_IDX] =	{ .compatible = "mediatek,cam1", },
+	[ISP_CAM_A_IDX] =	{ .compatible = "mediatek,cam2", },
+	[ISP_CAM_B_IDX] =	{ .compatible = "mediatek,cam3", },
+	[ISP_CAMSV0_IDX] =	{ .compatible = "mediatek,camsv1", },
+	[ISP_CAMSV1_IDX] =	{ .compatible = "mediatek,camsv2", },
+	[ISP_CAMSV2_IDX] =	{ .compatible = "mediatek,camsv3", },
+	[ISP_CAMSV3_IDX] =	{ .compatible = "mediatek,camsv4", },
 	/*{ .compatible = "mediatek,camsv5", },*/
 	/*{ .compatible = "mediatek,camsv6", },*/
 	{}
@@ -514,7 +514,7 @@ struct isp_sec_dapc_reg {
 	unsigned int CAM_REG_CTL_EN2[ISP_DEV_NODE_NUM];
 };
 
-static struct isp_device *isp_devs;
+static struct isp_device isp_devs[ISP_DEV_NODE_NUM];
 static int nr_isp_devs;
 static struct isp_sec_dapc_reg lock_reg;
 static unsigned int sec_on;
@@ -3971,8 +3971,8 @@ static inline void Prepare_Enable_ccf_clock(void)
 {
 	int ret, i;
 
-	for (i = 0; i < nr_isp_devs; i++) {
-		if (isp_devs && isp_devs[i].dev && pm_runtime_enabled(isp_devs[i].dev))
+	for (i = 0; i < ISP_DEV_NODE_NUM; i++) {
+		if (isp_devs[i].dev && pm_runtime_enabled(isp_devs[i].dev))
 			pm_runtime_get_sync(isp_devs[i].dev);
 	}
 	/* must keep this clk open order: CG_SCP_SYS_DIS-> CG_DISP0_SMI_COMMON
@@ -4044,8 +4044,8 @@ static inline void Disable_Unprepare_ccf_clock(void)
 	clk_disable_unprepare(isp_clk.ISP_SCP_SYS_DIS);
 	{
 		int i;
-		for (i = nr_isp_devs - 1; i >= 0; i--) {
-			if (isp_devs && isp_devs[i].dev && pm_runtime_enabled(isp_devs[i].dev))
+		for (i = ISP_DEV_NODE_NUM - 1; i >= 0; i--) {
+			if (isp_devs[i].dev && pm_runtime_enabled(isp_devs[i].dev))
 				pm_runtime_put_sync(isp_devs[i].dev);
 		}
 	}
@@ -8077,7 +8077,11 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 						ISP_WR32(CAMSV_REG_TG_VF_CON(
 						    ISP_CAMSV1_IDX), (vf+0x1));
 					}
-					module = ISP_IRQ_TYPE_INT_CAMSV_0_ST;
+					module = ISP_IRQ_TYPE_INT_CAMSV_1_ST;
+					pr_info("fire-cam: CAMSV1 mode=%x vf=%x irq_en=%x\n",
+						ISP_RD32(CAMSV_REG_TG_SEN_MODE(ISP_CAMSV1_IDX)),
+						ISP_RD32(CAMSV_REG_TG_VF_CON(ISP_CAMSV1_IDX)),
+						ISP_RD32(CAMSV_REG_INT_EN(ISP_CAMSV1_IDX)));
 					break;
 				case ISP_CAMSV2_IDX:
 					pr_info("CAMSV_2 viewFinder is ON\n");
@@ -10231,6 +10235,50 @@ EXIT:
 /******************************************************************************
  *
  *****************************************************************************/
+/*
+ * The legacy SMI helpers are stubs without MTK_SMI_EXT. On MT6768
+ * imgsys_config participates in every ISP clock transaction. Let runtime
+ * PM resume the CAM and IMG LARBs before it, and release them afterwards.
+ */
+static int isp_link_larbs(struct device *dev)
+{
+	static const char * const compatibles[] = {
+		"mediatek,smi_larb3", "mediatek,smi_larb2",
+	};
+	struct platform_device *larb;
+	struct device_link *link;
+	struct device_node *np;
+	int i;
+
+	if (IS_ENABLED(CONFIG_MTK_SMI_EXT) ||
+	    !of_node_name_eq(dev->of_node, "imgsys_config"))
+		return 0;
+
+	for (i = 0; i < ARRAY_SIZE(compatibles); i++) {
+		np = of_find_compatible_node(NULL, NULL, compatibles[i]);
+		if (!np)
+			return dev_err_probe(dev, -ENODEV, "missing %s\n", compatibles[i]);
+		larb = of_find_device_by_node(np);
+		of_node_put(np);
+		if (!larb)
+			return -EPROBE_DEFER;
+		device_lock(&larb->dev);
+		if (!device_is_bound(&larb->dev)) {
+			device_unlock(&larb->dev);
+			put_device(&larb->dev);
+			return -EPROBE_DEFER;
+		}
+		link = device_link_add(dev, &larb->dev, DL_FLAG_PM_RUNTIME |
+				       DL_FLAG_AUTOREMOVE_CONSUMER);
+		device_unlock(&larb->dev);
+		put_device(&larb->dev);
+		if (!link)
+			return dev_err_probe(dev, -EINVAL, "cannot link %s\n", compatibles[i]);
+	}
+	dev_info(dev, "ISP runtime PM linked to LARB3 and LARB2\n");
+	return 0;
+}
+
 static signed int ISP_probe(struct platform_device *pDev)
 {
 	signed int Ret = 0;
@@ -10238,7 +10286,8 @@ static signed int ISP_probe(struct platform_device *pDev)
 	signed int i = 0, j = 0;
 	unsigned char n;
 	unsigned int irq_info[3]; /* Record interrupts info from device tree */
-	struct isp_device *_ispdev = NULL;
+	const struct of_device_id *match;
+	unsigned int slot;
 
 #ifdef CONFIG_OF
 	struct isp_device *isp_dev;
@@ -10255,38 +10304,27 @@ static signed int ISP_probe(struct platform_device *pDev)
 		return -ENXIO;
 	}
 
-	nr_isp_devs += 1;
+	Ret = isp_link_larbs(&pDev->dev);
+	if (Ret)
+		return Ret;
+
+	/* Runtime PM can defer imgsys until after the camera IRQ nodes. */
+	match = of_match_node(isp_of_ids, pDev->dev.of_node);
+	if (!match)
+		return -ENODEV;
+	slot = match - isp_of_ids;
+	if (slot >= ISP_DEV_NODE_NUM)
+		return -EINVAL;
+	isp_dev = &isp_devs[slot];
+	if (isp_dev->dev)
+		return -EBUSY;
+
+	nr_isp_devs++;
 	atomic_inc(&G_u4DevNodeCt);
-#if 1
-	_ispdev = krealloc(isp_devs, sizeof(struct isp_device) * nr_isp_devs,
-		GFP_KERNEL);
-	if (!_ispdev) {
-		dev_err(&pDev->dev, "Unable to allocate isp_devs\n");
-		return -ENOMEM;
-	}
-	isp_devs = _ispdev;
-
-
-	#if defined(ISP_MET_READY)
-	/*MET: met mmsys profile*/
+#ifdef ISP_MET_READY
 	if (met_mmsys_config_isp_base_addr)
 		met_mmsys_config_isp_base_addr((unsigned long *)isp_devs);
-	#endif
-
-
-#else
-	/* WARNING:KREALLOC_ARG_REUSE:
-	 * Reusing the krealloc arg is almost always a bug
-	 */
-	isp_devs = KREALLOC(isp_devs, sizeof(struct isp_device) * nr_isp_devs,
-		GFP_KERNEL);
-	if (!isp_devs) {
-		dev_err(&pDev->dev, "Unable to allocate isp_devs\n");
-		return -ENOMEM;
-	}
 #endif
-
-	isp_dev = &(isp_devs[nr_isp_devs - 1]);
 	isp_dev->dev = &pDev->dev;
 	pm_runtime_enable(&pDev->dev);
 	if (IS_ERR_OR_NULL(isp_clk.ISP_CAM_CAMTG) && of_property_read_bool(pDev->dev.of_node, "clock-names")) {
@@ -10321,9 +10359,8 @@ static signed int ISP_probe(struct platform_device *pDev)
 		return -ENOMEM;
 	}
 
-	pr_info("nr_isp_devs=%d, devnode(%s), map_addr=0x%lx\n",
-		nr_isp_devs, pDev->dev.of_node->name,
-		(unsigned long)isp_dev->regs);
+	dev_info(&pDev->dev, "fire-cam: ISP slot=%u node=%pOFn\n",
+		 slot, pDev->dev.of_node);
 
 	/* get IRQ ID and request IRQ */
 	isp_dev->irq = irq_of_parse_and_map(pDev->dev.of_node, 0);
@@ -13267,6 +13304,7 @@ irqreturn_t ISP_Irq_CAMSV_1(signed int  Irq, void *DeviceId)
 	spin_lock(&(IspInfo.SpinLockIrq[module]));
 	IrqStatus = ISP_RD32(CAMSV_REG_INT_STATUS(reg_module));
 	spin_unlock(&(IspInfo.SpinLockIrq[module]));
+	pr_info_once("fire-cam: CAMSV_1 first IRQ status=%x\n", IrqStatus);
 
 	ErrStatus = IrqStatus & IspInfo.IrqInfo.ErrMask[module][SIGNAL_INT];
 	WarnStatus = IrqStatus & IspInfo.IrqInfo.WarnMask[module][SIGNAL_INT];
@@ -14379,6 +14417,7 @@ irqreturn_t ISP_Irq_CAM_A(signed int Irq, void *DeviceId)
 	IrqStatus = ISP_RD32(CAM_REG_CTL_RAW_INT_STATUS(reg_module));
 	DmaStatus = ISP_RD32(CAM_REG_CTL_RAW_INT2_STATUS(reg_module));
 	spin_unlock(&(IspInfo.SpinLockIrq[module]));
+	pr_info_once("fire-cam: CAM_A first IRQ status=%x\n", IrqStatus);
 
 	ErrStatus = IrqStatus & IspInfo.IrqInfo.ErrMask[module][SIGNAL_INT];
 	WarnStatus = IrqStatus & IspInfo.IrqInfo.WarnMask[module][SIGNAL_INT];

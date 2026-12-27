@@ -61,6 +61,9 @@ void cmdq_util_prebuilt_dump(const u16 hwid, const u16 event);
 /* mmdvfs with regulator */
 struct regulator *mdp_mmdvfs_reg;
 struct regulator *isp_mmdvfs_reg;
+static DEFINE_MUTEX(isp_vcore_lock);
+static struct device *isp_vcore_dev;
+static unsigned long isp_vcore_retry;
 u64 *mdp_pmqos_freq;
 u64 *isp_pmqos_freq;
 struct clk *mdp_mmdvfs_clk;
@@ -2293,8 +2296,11 @@ static void cmdq_mdp_init_pmqos(struct platform_device *pdev)
 			CMDQ_LOG("%s get mmdvfs clk failed\n", __func__);
 	}
 
-	if (cmdq_mdp_get_func()->mdpIsCaminSupport())
-		isp_mmdvfs_reg = devm_regulator_get(&pdev->dev, "isp-dvfsrc-vcore");
+	if (cmdq_mdp_get_func()->mdpIsCaminSupport()) {
+		isp_vcore_dev = &pdev->dev;
+		isp_mmdvfs_reg = devm_regulator_get(isp_vcore_dev, "isp-dvfsrc-vcore");
+		isp_vcore_retry = jiffies;
+	}
 
 }
 
@@ -2712,6 +2718,25 @@ void cmdq_mdp_unmap_mmsys_VA(void)
 	cmdq_dev_free_module_base_VA(cmdq_mmsys_base);
 }
 
+/* CMDQ can probe before the ISP voltage provider is available. */
+static struct regulator *mdp_get_isp_vcore(void)
+{
+	struct regulator *reg;
+
+	mutex_lock(&isp_vcore_lock);
+	reg = isp_mmdvfs_reg;
+	if (IS_ERR(reg) && PTR_ERR(reg) == -EPROBE_DEFER &&
+	    time_after_eq(jiffies, isp_vcore_retry)) {
+		reg = devm_regulator_get(isp_vcore_dev, "isp-dvfsrc-vcore");
+		isp_mmdvfs_reg = reg;
+		isp_vcore_retry = jiffies + 5 * HZ;
+		if (!IS_ERR_OR_NULL(reg))
+			pr_info_once("fire-cam: ISP vcore available after deferral\n");
+	}
+	mutex_unlock(&isp_vcore_lock);
+	return reg;
+}
+
 static void mdp_request_voltage(unsigned long frequency, bool is_mdp)
 {
 	int low_volt = 0, ret = 0;
@@ -2763,7 +2788,14 @@ static void mdp_request_voltage(unsigned long frequency, bool is_mdp)
 		}
 	} else {
 		if (cmdq_mdp_get_func()->mdpIsCaminSupport()) {
-			ret = regulator_set_voltage(isp_mmdvfs_reg, low_volt, INT_MAX);
+			struct regulator *reg = mdp_get_isp_vcore();
+
+			if (IS_ERR_OR_NULL(reg)) {
+				pr_warn_once("fire-cam: ISP vcore unavailable (%ld)\n",
+					     PTR_ERR(reg));
+				return;
+			}
+			ret = regulator_set_voltage(reg, low_volt, INT_MAX);
 			if (ret)
 				CMDQ_ERR("%s regulator_set_voltage(isp) fail ret:%d\n",
 					__func__, ret);

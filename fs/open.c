@@ -22,6 +22,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/fs.h>
+#include <linux/fire_ion.h>
 #include <linux/personality.h>
 #include <linux/pagemap.h>
 #include <linux/syscalls.h>
@@ -506,6 +507,11 @@ retry:
 	}
 
 	res = inode_permission(mnt_idmap(path.mnt), inode, mode | MAY_ACCESS);
+#if IS_BUILTIN(CONFIG_FIRE_MTK_VENDOR_DRM)
+	if (!res && mode == MAY_READ && S_ISCHR(inode->i_mode) &&
+	    fire_ion_camera_probe(inode->i_rdev))
+		res = -EACCES;
+#endif
 	/* SuS v2 requires we report a read only fs too */
 	if (res || !(mode & S_IWOTH) || special_file(inode->i_mode))
 		goto out_path_release;

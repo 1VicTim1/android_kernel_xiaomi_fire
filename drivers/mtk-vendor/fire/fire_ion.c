@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
+#include <linux/dcache.h>
 #include <linux/device.h>
+#include <linux/file.h>
+#include <linux/mm.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
 #include <linux/dma-mapping.h>
 #include <linux/fs.h>
+#include <linux/fire_ion.h>
 #include <linux/idr.h>
 #include <linux/ioctl.h>
 #include <linux/miscdevice.h>
@@ -139,6 +143,8 @@ struct fire_ion_mm_config_buffer_param {
 };
 
 struct fire_ion_buf_entry {
+	struct list_head node;
+	unsigned int maps;
 	struct dma_buf *dmabuf;
 	struct dma_buf_attachment *attach;
 	struct sg_table *sgt;
@@ -149,9 +155,8 @@ struct fire_ion_buf_entry {
 struct fire_ion_client {
 	struct mutex lock;
 	struct idr handles;
+	struct list_head camera_maps;
 };
-
-static struct device *isp_iommu_dev;
 
 static struct device *fire_ion_get_isp_dev(void)
 {
@@ -161,72 +166,118 @@ static struct device *fire_ion_get_isp_dev(void)
 		"15021000.smi_larb2",
 		"1a002000.smi_larb3",
 	};
+	struct device *dev;
 	int i;
 
-	if (isp_iommu_dev)
-		return isp_iommu_dev;
-
+	/* MT6768 shares a single 32-bit multimedia IOVA domain. */
 	for (i = 0; i < ARRAY_SIZE(names); i++) {
-		struct device *dev = bus_find_device_by_name(&platform_bus_type, NULL, names[i]);
-		if (dev && device_iommu_mapped(dev)) {
-			pr_info("fire-ion: bound ISP IOMMU device %s\n", names[i]);
-			isp_iommu_dev = dev;
-			return isp_iommu_dev;
+		dev = bus_find_device_by_name(&platform_bus_type, NULL, names[i]);
+		if (!dev)
+			continue;
+		if (device_iommu_mapped(dev)) {
+			dev_info_once(dev, "fire-ion: using multimedia IOMMU\n");
+			return dev;
 		}
+		put_device(dev);
 	}
-	for (i = 0; i < ARRAY_SIZE(names); i++) {
-		struct device *dev = bus_find_device_by_name(&platform_bus_type, NULL, names[i]);
-		if (dev) {
-			pr_info("fire-ion: fallback ISP device %s\n", names[i]);
-			isp_iommu_dev = dev;
-			return isp_iommu_dev;
-		}
-	}
+	pr_err_ratelimited("fire-ion: no multimedia IOMMU device\n");
 	return NULL;
 }
 
-static int fire_ion_map_iova(struct fire_ion_buf_entry *ent, u64 *out_iova, unsigned long *out_len)
+static int fire_ion_map_iova(struct fire_ion_buf_entry *ent, u64 *out_iova,
+			     unsigned long *out_len)
 {
+	struct dma_buf_attachment *attach;
+	struct scatterlist *sg;
+	struct sg_table *sgt;
 	struct device *dev;
+	u64 base, next;
+	int i, ret;
 
-	if (!ent->iova) {
-		dev = fire_ion_get_isp_dev();
-		if (!dev)
-			return -ENODEV;
+	if (ent->sgt)
+		goto mapped;
 
-		ent->attach = dma_buf_attach(ent->dmabuf, dev);
-		if (IS_ERR(ent->attach)) {
-			ent->attach = NULL;
-			return -ENOMEM;
-		}
-		ent->sgt = dma_buf_map_attachment(ent->attach, DMA_BIDIRECTIONAL);
-		if (IS_ERR(ent->sgt)) {
-			dma_buf_detach(ent->dmabuf, ent->attach);
-			ent->attach = NULL;
-			ent->sgt = NULL;
-			return -ENOMEM;
-		}
-		ent->iova = sg_dma_address(ent->sgt->sgl);
+	dev = fire_ion_get_isp_dev();
+	if (!dev)
+		return -ENODEV;
+
+	attach = dma_buf_attach(ent->dmabuf, dev);
+	if (IS_ERR(attach)) {
+		ret = PTR_ERR(attach);
+		goto put_dev;
+	}
+	sgt = dma_buf_map_attachment_unlocked(attach, DMA_BIDIRECTIONAL);
+	if (IS_ERR(sgt)) {
+		ret = PTR_ERR(sgt);
+		goto detach;
 	}
 
+	/* The camera ABI exports one base address for the entire buffer. */
+	base = sg_dma_address(sgt->sgl);
+	next = base;
+	for_each_sgtable_dma_sg(sgt, sg, i) {
+		if (sg_dma_address(sg) != next)
+			goto invalid;
+		next += sg_dma_len(sg);
+		if (next > BIT_ULL(32))
+			goto invalid;
+	}
+	if (next - base < ent->len)
+		goto invalid;
+
+	ent->attach = attach;
+	ent->sgt = sgt;
+	ent->iova = base;
+mapped:
 	if (out_iova)
 		*out_iova = ent->iova;
 	if (out_len)
 		*out_len = ent->len;
 	return 0;
+
+invalid:
+	dev_err_ratelimited(dev, "fire-ion: invalid ISP DMA range, len=%zu nents=%u\n",
+			    (size_t)ent->len, sgt->nents);
+	ret = -ERANGE;
+	dma_buf_unmap_attachment_unlocked(attach, sgt, DMA_BIDIRECTIONAL);
+detach:
+	dma_buf_detach(ent->dmabuf, attach);
+put_dev:
+	put_device(dev);
+	return ret;
 }
 
 static void fire_ion_free_entry(struct fire_ion_buf_entry *ent)
 {
 	if (!ent)
 		return;
-	if (ent->sgt && ent->attach)
-		dma_buf_unmap_attachment(ent->attach, ent->sgt, DMA_BIDIRECTIONAL);
-	if (ent->attach)
+	if (ent->attach) {
+		struct device *dev = ent->attach->dev;
+
+		dma_buf_unmap_attachment_unlocked(ent->attach, ent->sgt,
+						  DMA_BIDIRECTIONAL);
 		dma_buf_detach(ent->dmabuf, ent->attach);
+		put_device(dev);
+	}
 	if (ent->dmabuf)
 		dma_buf_put(ent->dmabuf);
 	kfree(ent);
+}
+
+/* Binder may rename even the group leader after HAL startup. */
+static bool fire_ion_camera_hal(void)
+{
+	struct file *exe = get_task_exe_file(current);
+	struct name_snapshot snapshot;
+	bool match;
+
+	if (!exe)
+		return false;
+	take_dentry_name_snapshot(&snapshot, exe->f_path.dentry);
+	match = !strcmp(snapshot.name.name, "camerahalserver");
+	release_dentry_name_snapshot(&snapshot);
+	fput(exe);
+	return match;
 }
 
 static int fire_ion_open(struct inode *inode, struct file *file)
@@ -236,6 +287,7 @@ static int fire_ion_open(struct inode *inode, struct file *file)
 		return -ENOMEM;
 	mutex_init(&client->lock);
 	idr_init(&client->handles);
+	INIT_LIST_HEAD(&client->camera_maps);
 	file->private_data = client;
 	return 0;
 }
@@ -252,6 +304,11 @@ static int fire_ion_release(struct inode *inode, struct file *file)
 	idr_for_each_entry(&client->handles, ent, id)
 		fire_ion_free_entry(ent);
 	idr_destroy(&client->handles);
+	while (!list_empty(&client->camera_maps)) {
+		ent = list_first_entry(&client->camera_maps, struct fire_ion_buf_entry, node);
+		list_del(&ent->node);
+		fire_ion_free_entry(ent);
+	}
 	mutex_unlock(&client->lock);
 	kfree(client);
 	return 0;
@@ -374,6 +431,83 @@ struct fire_ion_new_alloc {
 };
 #define FIRE_ION_IOC_NEW_ALLOC _IOWR(FIRE_ION_IOC_MAGIC, 0, struct fire_ion_new_alloc)
 
+/* AOSP camera memIDs are dma-buf fds, independent of legacy ION handles. */
+static int fire_camera_map(struct fire_ion_client *client, unsigned int cmd,
+			   void __user *arg)
+{
+	struct fire_ion_custom_mm m;
+	struct fire_ion_buf_entry *ent;
+	struct dma_buf *db;
+	bool created = false;
+	int ret = 0;
+
+	if (copy_from_user(&m, arg, sizeof(m)))
+		return -EFAULT;
+	db = dma_buf_get(m.handle);
+	if (IS_ERR(db))
+		return PTR_ERR(db);
+
+	mutex_lock(&client->lock);
+	list_for_each_entry(ent, &client->camera_maps, node) {
+		if (ent->dmabuf == db)
+			goto found;
+	}
+	if (cmd == FIRE_ION_IOC_UNMAP_PA) {
+		ret = -ENOENT;
+		goto out;
+	}
+	ent = kzalloc(sizeof(*ent), GFP_KERNEL);
+	if (!ent) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	get_dma_buf(db);
+	ent->dmabuf = db;
+	ent->len = db->size;
+	ret = fire_ion_map_iova(ent, NULL, NULL);
+	if (ret) {
+		fire_ion_free_entry(ent);
+		goto out;
+	}
+	if (list_empty(&client->camera_maps))
+		pr_info_ratelimited("fire-ion: camera map exporter=%s bytes=%zu segments=%u\n",
+				    db->exp_name, db->size, ent->sgt->nents);
+	list_add(&ent->node, &client->camera_maps);
+	created = true;
+found:
+	if (cmd == FIRE_ION_IOC_UNMAP_PA) {
+		if (m.iova && m.iova != ent->iova) {
+			ret = -EINVAL;
+			goto out;
+		}
+		if (ent->maps && --ent->maps)
+			goto out;
+		goto release;
+	}
+	if (cmd == FIRE_ION_IOC_MAP_PA && ent->maps == UINT_MAX) {
+		ret = -EOVERFLOW;
+		goto out;
+	}
+	m.iova = ent->iova;
+	if (copy_to_user(arg, &m, sizeof(m))) {
+		ret = -EFAULT;
+		if (created)
+			goto release;
+		goto out;
+	}
+	/* Repeated GET_PA queries do not acquire additional map references. */
+	if (cmd == FIRE_ION_IOC_MAP_PA)
+		ent->maps++;
+	goto out;
+release:
+	list_del(&ent->node);
+	fire_ion_free_entry(ent);
+out:
+	mutex_unlock(&client->lock);
+	dma_buf_put(db);
+	return ret;
+}
+
 static long fire_ion_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct fire_ion_client *client = file->private_data;
@@ -407,6 +541,8 @@ static long fire_ion_ioctl(struct file *file, unsigned int cmd, unsigned long ar
 		}
 		ent->dmabuf = dmabuf;
 		ent->len = len;
+		pr_info_once("fire-ion: legacy allocation exporter=%s bytes=%zu\n",
+			     dmabuf->exp_name, len);
 
 		mutex_lock(&client->lock);
 		id = idr_alloc(&client->handles, ent, 1, 0, GFP_KERNEL);
@@ -417,8 +553,13 @@ static long fire_ion_ioctl(struct file *file, unsigned int cmd, unsigned long ar
 		}
 
 		data.handle = id;
-		if (copy_to_user((void __user *)arg, &data, sizeof(data)))
+		if (copy_to_user((void __user *)arg, &data, sizeof(data))) {
+			mutex_lock(&client->lock);
+			ent = idr_remove(&client->handles, id);
+			mutex_unlock(&client->lock);
+			fire_ion_free_entry(ent);
 			return -EFAULT;
+		}
 		return 0;
 	}
 
@@ -433,6 +574,11 @@ static long fire_ion_ioctl(struct file *file, unsigned int cmd, unsigned long ar
 		heap = fire_ion_pick_heap(d.heap_id_mask, d.flags);
 		if (!heap)
 			return -ENODEV;
+		if (d.heap_id_mask & (BIT(FIRE_ION_HEAP_MULTIMEDIA) |
+				      BIT(FIRE_ION_HEAP_CAMERA)))
+			pr_info_ratelimited("fire-ion: %s alloc heap=%s flags=%#x bytes=%llu\n",
+					    current->group_leader->comm,
+					    dma_heap_get_name(heap), d.flags, d.len);
 		db = dma_heap_buffer_alloc(heap, PAGE_ALIGN(d.len ? d.len : PAGE_SIZE),
 					   O_RDWR | O_CLOEXEC, 0);
 		dma_heap_put(heap);
@@ -454,62 +600,37 @@ static long fire_ion_ioctl(struct file *file, unsigned int cmd, unsigned long ar
 	}
 
 	case FIRE_ION_IOC_MAP_PA:
-	case FIRE_ION_IOC_GET_PA: {
-		struct fire_ion_custom_mm m;
-		struct fire_ion_buf_entry *ent;
-		u64 iova = 0;
-		unsigned long mlen = 0;
-		int ret, id;
-
-		if (copy_from_user(&m, (void __user *)arg, sizeof(m)))
-			return -EFAULT;
-		mutex_lock(&client->lock);
-		ent = idr_find(&client->handles, m.handle);
-		if (!ent) {
-			/* AOSP_ion mode: "handle" is a dma-buf fd */
-			struct dma_buf *db = dma_buf_get(m.handle);
-
-			if (IS_ERR(db)) {
-				mutex_unlock(&client->lock);
-				return -EINVAL;
-			}
-			ent = kzalloc(sizeof(*ent), GFP_KERNEL);
-			if (!ent) {
-				dma_buf_put(db);
-				mutex_unlock(&client->lock);
-				return -ENOMEM;
-			}
-			ent->dmabuf = db;
-			ent->len = db->size;
-			id = idr_alloc(&client->handles, ent, 1, 0, GFP_KERNEL);
-			if (id < 0) {
-				fire_ion_free_entry(ent);
-				mutex_unlock(&client->lock);
-				return id;
-			}
-		}
-		ret = fire_ion_map_iova(ent, &iova, &mlen);
-		mutex_unlock(&client->lock);
-		if (ret)
-			return ret;
-		m.iova = iova;
-		if (copy_to_user((void __user *)arg, &m, sizeof(m)))
-			return -EFAULT;
-		return 0;
-	}
-
+	case FIRE_ION_IOC_GET_PA:
 	case FIRE_ION_IOC_UNMAP_PA:
-		return 0;
+		return fire_camera_map(client, cmd, (void __user *)arg);
 
-	case FIRE_ION_IOC_FREE: {	/* fire_ion_cam_legacy */
-		__u32 ver = 1;
+	case FIRE_ION_IOC_FREE: {
+		struct fire_ion_handle_data data;
+		struct fire_ion_buf_entry *ent;
 
-		if (strcmp(current->group_leader->comm, "camerahalserver") ||
-		    (file->f_mode & FMODE_WRITE))
-			return -ENOTTY;	/* non-legacy: everyone else + imem's O_RDWR fd */
-		if (copy_to_user((void __user *)arg, &ver, sizeof(ver)))
+		if (copy_from_user(&data, (void __user *)arg, sizeof(data)))
 			return -EFAULT;
-		return 0;		/* legacy for the camera HAL */
+
+		/*
+		 * libion caches FREE(0) as its ABI probe. The MTK camera
+		 * pool uses ion_alloc() on a read-only fd and requires
+		 * handles. Keep the fd ABI for read-write IMem clients.
+		 */
+		if (!data.handle) {
+			if ((file->f_mode & FMODE_WRITE) || !fire_ion_camera_hal())
+				return -ENOTTY;
+			pr_info_once("fire-ion: camera legacy handle ABI enabled\n");
+			return 0;
+		}
+		if (data.handle < 0)
+			return -EINVAL;
+		mutex_lock(&client->lock);
+		ent = idr_remove(&client->handles, data.handle);
+		mutex_unlock(&client->lock);
+		if (!ent)
+			return -EINVAL;
+		fire_ion_free_entry(ent);
+		return 0;
 	}
 
 	case FIRE_ION_IOC_SHARE:
@@ -573,8 +694,13 @@ static long fire_ion_ioctl(struct file *file, unsigned int cmd, unsigned long ar
 		}
 
 		data.handle = id;
-		if (copy_to_user((void __user *)arg, &data, sizeof(data)))
+		if (copy_to_user((void __user *)arg, &data, sizeof(data))) {
+			mutex_lock(&client->lock);
+			ent = idr_remove(&client->handles, id);
+			mutex_unlock(&client->lock);
+			fire_ion_free_entry(ent);
 			return -EFAULT;
+		}
 		return 0;
 	}
 
@@ -623,9 +749,9 @@ static long fire_ion_ioctl_dbg(struct file *f, unsigned int cmd, unsigned long a
 {
 	long r = fire_ion_ioctl(f, cmd, arg);
 
-	if (cmd != 0xc0044901 && strncmp(current->comm, "NDK Media", 9))
-		pr_info("fire_ion: %s cmd=0x%x nr=%u size=%u ret=%ld\n",
-			current->comm, cmd, _IOC_NR(cmd), _IOC_SIZE(cmd), r);
+	if (r < 0 && cmd != FIRE_ION_IOC_FREE)
+		pr_warn_ratelimited("fire-ion: %s ioctl=%#x ret=%ld\n",
+				    current->group_leader->comm, cmd, r);
 	return r;
 }
 
@@ -649,13 +775,33 @@ static struct miscdevice fire_ion_misc = {
 	.fops = &fire_ion_fops,
 };
 
+static dev_t fire_ion_devt;
+
+/*
+ * Stock IMem caches access(R_OK) as evidence of usable ION, but its
+ * legacy allocator is a stub. Request DMA heaps for this HAL while
+ * preserving direct opens by the MTK legacy camera pool.
+ */
+bool fire_ion_camera_probe(dev_t dev)
+{
+	if (!dev || dev != READ_ONCE(fire_ion_devt))
+		return false;
+	if (!fire_ion_camera_hal())
+		return false;
+	pr_info_ratelimited("fire-ion: IMem probe declined pid=%d comm=%s\n",
+			    current->tgid, current->comm);
+	return true;
+}
+
 static int __init fire_ion_init(void)
 {
 	int ret = misc_register(&fire_ion_misc);
 	misc_register(&fire_cammem_misc);
 
-	if (!ret)
+	if (!ret) {
+		WRITE_ONCE(fire_ion_devt, fire_ion_misc.this_device->devt);
 		pr_info("fire-ion: registered /dev/ion compatibility shim\n");
+	}
 	return ret;
 }
 

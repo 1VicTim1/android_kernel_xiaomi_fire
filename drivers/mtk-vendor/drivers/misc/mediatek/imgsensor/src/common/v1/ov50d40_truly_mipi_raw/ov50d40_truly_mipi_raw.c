@@ -3734,12 +3734,15 @@ static kal_uint32 set_test_pattern_mode(kal_bool enable)
 
 static kal_uint32 streaming_control(kal_bool enable)
 {
-	LOG_INF("streaming_enable(0=Sw Standby,1=streaming): %d\n", enable);
-	if (enable)
-		write_cmos_sensor(0x0100, 0X01);
-	else
-		write_cmos_sensor(0x0100, 0x00);
+	u8 cmd[] = { 0x01, 0x00, !!enable };
+	u8 state = 0;
+	int wr, rd;
+
+	wr = iWriteRegI2C(cmd, sizeof(cmd), imgsensor.i2c_write_id);
 	mdelay(10);
+	rd = iReadRegI2C(cmd, 2, &state, 1, imgsensor.i2c_write_id);
+	pr_info("fire-cam: OV50D40 stream=%d write=%d read=%d reg0100=%02x\n",
+		!!enable, wr, rd, state);
 	return ERROR_NONE;
 }
 
