@@ -66,6 +66,8 @@ static bool move_mt_gap(unsigned long *gap_start, unsigned long *gap_end, unsign
 	 * This may be larger than needed but leaves the same distance between gap_end and gap_start
 	 * that currently exists.
 	 */
+	if (*gap_start < size)
+		return false;
 	new_gap_start = *gap_start - size;
 	if (mas_empty_area_rev(&mas, new_gap_start, *gap_start - 1, size)) {
 		/* There's no gap between the new start address needed and the
@@ -371,31 +373,32 @@ check_current:
 		}
 	}
 #else
-	unsigned long high_limit, gap_start, gap_end;
+	unsigned long high = info->high_limit;
 
-	MA_STATE(mas, &current->mm->mm_mt, 0, 0);
-
-	/*
-	 * Adjust search limits by the desired length.
-	 * See implementation comment at top of unmapped_area().
-	 */
-	gap_end = info->high_limit;
-	if (gap_end < info->length)
-		return -ENOMEM;
-	high_limit = gap_end - info->length;
-
-	if (info->low_limit > high_limit)
+	if (!info->length || high <= info->low_limit)
 		return -ENOMEM;
 
-	while (true) {
-		if (mas_empty_area_rev(&mas, info->low_limit, info->high_limit - 1, info->length))
+	while (high - info->low_limit >= info->length) {
+		MA_STATE(mas, &current->mm->mm_mt, 0, 0);
+		unsigned long gap_end;
+
+		if (mas_empty_area_rev(&mas, info->low_limit, high - 1, info->length))
 			return -ENOMEM;
 		gap_end = mas.last + 1;
-		gap_start = mas.index;
-
-		if (align_and_check(&gap_end, gap_start, info, is_shader_code, is_same_4gb_page))
+		if (align_and_check(&gap_end, mas.index, info, is_shader_code,
+				    is_same_4gb_page))
 			return gap_end;
+
+		/*
+		 * Alignment could not extend this gap downwards. Restart
+		 * below it so a rejected range cannot be returned again
+		 * while mmap_lock is held for writing.
+		 */
+		if (mas.index <= info->low_limit || mas.index >= high)
+			return -ENOMEM;
+		high = mas.index;
 	}
+	return -ENOMEM;
 #endif
 	return -ENOMEM;
 }
