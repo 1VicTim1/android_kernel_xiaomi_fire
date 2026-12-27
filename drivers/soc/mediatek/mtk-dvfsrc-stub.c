@@ -21,6 +21,8 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/regulator/driver.h>
+#include <linux/regulator/machine.h>
 
 #define MTK_SIP_SPM_DVFSRC_INIT		0xc200022a
 #define MTK_SIP_VCOREFS_CONTROL		0xc2000506
@@ -43,6 +45,84 @@ static void mtk_dvfsrc_stub_dump(struct device *dev, void __iomem *base,
 {
 	if (base)
 		dev_info(dev, "%s: %*ph\n", when, 0x40, base);
+}
+
+/*
+ * Expose the existing AP performance request, not the physical PMIC rail.
+ * Until display bandwidth voting is available, only the highest gear is
+ * supported. Do not claim a voltage if firmware changes the AP request.
+ */
+#define MT6768_VCORE_REQ	GENMASK(3, 2)
+#define MT6768_VCORE_MAX_UV	800000
+
+struct mt6768_vcore {
+	void __iomem *base;
+};
+
+static int mt6768_vcore_get_voltage(struct regulator_dev *rdev)
+{
+	struct mt6768_vcore *vcore = rdev_get_drvdata(rdev);
+	u32 req = readl(vcore->base + DVFSRC_SW_REQ);
+
+	if ((req & MT6768_VCORE_REQ) != MT6768_VCORE_REQ)
+		return -EIO;
+	return MT6768_VCORE_MAX_UV;
+}
+
+static const struct regulator_ops mt6768_vcore_ops = {
+	.get_voltage = mt6768_vcore_get_voltage,
+};
+
+static const struct regulator_desc mt6768_vcore_desc = {
+	.name = "dvfsrc-vcore",
+	.type = REGULATOR_VOLTAGE,
+	.owner = THIS_MODULE,
+	.ops = &mt6768_vcore_ops,
+	.n_voltages = 1,
+	.fixed_uV = MT6768_VCORE_MAX_UV,
+};
+
+static void mt6768_register_vcore(struct device *dev, void __iomem *base)
+{
+	struct regulator_init_data init = {
+		.constraints = {
+			.min_uV = MT6768_VCORE_MAX_UV,
+			.max_uV = MT6768_VCORE_MAX_UV,
+			.always_on = true,
+		},
+	};
+	struct regulator_config cfg = { .dev = dev, .init_data = &init };
+	struct regulator_dev *rdev;
+	struct mt6768_vcore *vcore;
+	struct device_node *np;
+	u32 max_uv;
+
+	if (!IS_REACHABLE(CONFIG_REGULATOR) ||
+	    (readl(base + DVFSRC_SW_REQ) & MT6768_VCORE_REQ) != MT6768_VCORE_REQ)
+		return;
+
+	np = of_get_child_by_name(dev->of_node, "dvfsrc-vcore");
+	if (!np)
+		return;
+	if (!of_device_is_available(np) ||
+	    of_property_read_u32(np, "regulator-max-microvolt", &max_uv) ||
+	    max_uv != MT6768_VCORE_MAX_UV)
+		goto put_node;
+
+	vcore = devm_kzalloc(dev, sizeof(*vcore), GFP_KERNEL);
+	if (!vcore)
+		goto put_node;
+	vcore->base = base;
+	cfg.driver_data = vcore;
+	cfg.of_node = np;
+	rdev = devm_regulator_register(dev, &mt6768_vcore_desc, &cfg);
+	if (IS_ERR(rdev))
+		dev_warn(dev, "VCORE registration failed: %pe\n", rdev);
+	else
+		dev_info(dev, "dvfsrc-vcore: AP request held at %d uV\n",
+			 MT6768_VCORE_MAX_UV);
+put_node:
+	of_node_put(np);
 }
 
 static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
@@ -102,6 +182,8 @@ static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 		writel(readl(base + DVFSRC_SW_REQ) | DVFSRC_SW_REQ_MAX,
 		       base + DVFSRC_SW_REQ);
 	mtk_dvfsrc_stub_dump(dev, base, "after");
+	if (base)
+		mt6768_register_vcore(dev, base);
 	return 0;
 }
 
