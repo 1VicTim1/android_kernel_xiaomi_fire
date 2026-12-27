@@ -7262,6 +7262,40 @@ static void ISP_ion_free_handle_by_module(unsigned int module)
 /******************************************************************************
  *
  *****************************************************************************/
+/* Fire HAL appends 15 DMA port pairs to the legacy aggregate. */
+struct fire_isp_bw_info {
+	struct ISP_PM_QOS_INFO_STRUCT aggregate;
+	struct {
+		u32 peak;
+		u32 avg;
+	} port[15];
+};
+
+#define FIRE_ISP_BW_INFO _IOWR(ISP_MAGIC, ISP_CMD_SET_PM_QOS_INFO, struct fire_isp_bw_info)
+/* The HAL encodes a single word but passes module and count together. */
+#define FIRE_ISP_VIR_CQCNT _IOWR(ISP_MAGIC, 45, u32)
+
+static_assert(FIRE_ISP_BW_INFO == 0xc0846b29);
+static_assert(FIRE_ISP_VIR_CQCNT == 0xc0046b2d);
+static u32 fire_virtual_cq[ISP_IRQ_TYPE_INT_CAM_B_ST + 1];
+
+static int fire_isp_set_cq(void __user *arg)
+{
+	struct {
+		u32 module;
+		u32 count;
+	} cq;
+
+	if (copy_from_user(&cq, arg, sizeof(cq)))
+		return -EFAULT;
+	if (cq.module >= ARRAY_SIZE(fire_virtual_cq) || cq.count > U8_MAX)
+		return -EINVAL;
+	WRITE_ONCE(fire_virtual_cq[cq.module], cq.count);
+	pr_info_once("fire-cam: virtual CQ module=%u count=%u\n",
+		     cq.module, cq.count);
+	return 0;
+}
+
 static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 {
 	signed int Ret = 0;
@@ -7303,6 +7337,9 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 	pUserInfo = (struct ISP_USER_INFO_STRUCT *)(pFile->private_data);
 	/*  */
 	switch (Cmd) {
+	case FIRE_ISP_VIR_CQCNT:
+		Ret = fire_isp_set_cq((void __user *)Param);
+		break;
 	case ISP_WAKELOCK_CTRL:
 		if (copy_from_user(&wakelock_ctrl, (void *)Param,
 		    sizeof(unsigned int)) != 0) {
@@ -8507,33 +8544,27 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 			}
 		}
 		break;
-	case ISP_SET_PM_QOS_INFO:
-		{
-			struct ISP_PM_QOS_INFO_STRUCT pm_qos_info;
+	case FIRE_ISP_BW_INFO:
+	case ISP_SET_PM_QOS_INFO: {
+		struct fire_isp_bw_info info;
+		struct ISP_PM_QOS_INFO_STRUCT *qos = &info.aggregate;
 
-			if (copy_from_user(&pm_qos_info, (void *)Param,
-			    sizeof(struct ISP_PM_QOS_INFO_STRUCT)) == 0) {
-
-				if (pm_qos_info.module <
-				      ISP_IRQ_TYPE_INT_CAM_A_ST ||
-				    pm_qos_info.module >
-				      ISP_IRQ_TYPE_INT_CAM_B_ST) {
-					LOG_NOTICE("HW_module error:%d",
-						pm_qos_info.module);
-					Ret = -EFAULT;
-					break;
-				}
-				G_PM_QOS[pm_qos_info.module].bw_sum =
-							pm_qos_info.bw_value;
-				G_PM_QOS[pm_qos_info.module].fps =
-							pm_qos_info.fps/10;
-			} else {
-				LOG_NOTICE(
-					"ISP_SET_PM_QOS_INFO copy_from_user failed\n");
-				Ret = -EFAULT;
-			}
+		/* Both fixed-size commands have the same aggregate prefix. */
+		if (copy_from_user(&info, (void __user *)Param, _IOC_SIZE(Cmd))) {
+			Ret = -EFAULT;
+			break;
 		}
+		if (qos->module >= ARRAY_SIZE(G_PM_QOS)) {
+			Ret = -EINVAL;
+			break;
+		}
+		G_PM_QOS[qos->module].bw_sum = qos->bw_value;
+		G_PM_QOS[qos->module].fps = qos->fps / 10;
+		if (Cmd == FIRE_ISP_BW_INFO)
+			pr_info_once("fire-cam: BW module=%u sum=%u fps_x10=%u\n",
+				     qos->module, qos->bw_value, qos->fps);
 		break;
+	}
 	case ISP_SET_PM_QOS:
 		{
 			if (copy_from_user(DebugFlag, (void *)Param,
@@ -14604,8 +14635,9 @@ irqreturn_t ISP_Irq_CAM_A(signed int Irq, void *DeviceId)
 
 		if (FrameStatus[module] == CAM_FST_DROP_FRAME) {
 			IRQ_LOG_KEEPER(module, m_CurrentPPB, _LOG_INF,
-				"CAMA Lost p1 done_%d (0x%x): ",
-				sof_count[module], cur_v_cnt);
+				"CAMA Lost p1 done_%d (0x%x) vir_cq=%u: ",
+				sof_count[module], cur_v_cnt,
+				READ_ONCE(fire_virtual_cq[module]));
 		}
 
 		/* During SOF, re-enable that err/warn irq had been marked and
@@ -15215,8 +15247,9 @@ irqreturn_t ISP_Irq_CAM_B(signed int  Irq, void *DeviceId)
 			Irq_CAM_FrameStatus(reg_module, module, irqDelay);
 		if (FrameStatus[module] == CAM_FST_DROP_FRAME) {
 			IRQ_LOG_KEEPER(module, m_CurrentPPB, _LOG_INF,
-				"CAMB Lost p1 done_%d (0x%x): ",
-				sof_count[module], cur_v_cnt);
+				"CAMB Lost p1 done_%d (0x%x) vir_cq=%u: ",
+				sof_count[module], cur_v_cnt,
+				READ_ONCE(fire_virtual_cq[module]));
 		}
 
 		/* During SOF, re-enable that err/warn irq had been marked and
