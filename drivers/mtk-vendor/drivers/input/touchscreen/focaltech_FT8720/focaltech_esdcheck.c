@@ -334,7 +334,13 @@ void fts_esdcheck_switch(struct fts_ts_data *ts_data, bool enable)
                                    msecs_to_jiffies(ESDCHECK_WAIT_TIME));
             } else {
                 FTS_DEBUG("ESD check stop");
-                cancel_delayed_work_sync(&ts_data->esdcheck_work);
+                /*
+                 * Draining a stuck INT can trigger firmware recovery from
+                 * esdcheck_func itself. Never wait for our own callback.
+                 * The worker requeues the next check when it returns.
+                 */
+                if (current_work() != &ts_data->esdcheck_work.work)
+                    cancel_delayed_work_sync(&ts_data->esdcheck_work);
             }
         }
         FTS_FUNC_EXIT();

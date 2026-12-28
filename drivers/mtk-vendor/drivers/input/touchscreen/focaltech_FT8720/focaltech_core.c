@@ -2646,7 +2646,6 @@ int fts_register_psenable_callback(void)
 	return ps_enable_register_notifier(&fts_psenable_nb);
 }
 
-extern int32_t fts_extra_proc_init(void);
 /*****************************************************************************
 * TP Driver
 *****************************************************************************/
@@ -2655,11 +2654,11 @@ extern int32_t fts_extra_proc_init(void);
  * 0.5 s the FT8720 does not answer on SPI. Run the probe from a delayed
  * work once the panel is up.
  */
-#define FTS_LATE_PROBE_DELAY	(15 * HZ)
+#define FTS_LATE_PROBE_DELAY	(5 * HZ)
 static struct delayed_work fts_late_probe_work;
 static bool fts_probed;
 
-#define FTS_LATE_PROBE_RETRIES	12
+#define FTS_LATE_PROBE_RETRIES	14
 #define FTS_LATE_PROBE_RETRY	(10 * HZ)
 
 static void fts_ts_late_probe(struct work_struct *work)
@@ -2673,7 +2672,10 @@ static void fts_ts_late_probe(struct work_struct *work)
         FTS_ERROR("probe try %u fail", tries);
         /* the panel is re-initialised once Android is up; try again */
         if (++tries < FTS_LATE_PROBE_RETRIES) {
-            schedule_delayed_work(&fts_late_probe_work, FTS_LATE_PROBE_RETRY);
+            /* Probe at 5, 10 and 15 seconds, then keep the old cadence. */
+            schedule_delayed_work(&fts_late_probe_work,
+                                  tries < 3 ? FTS_LATE_PROBE_DELAY :
+                                              FTS_LATE_PROBE_RETRY);
             return;
         }
         FTS_ERROR("Touch Screen(SPI BUS) driver probe fail");
@@ -2683,7 +2685,6 @@ static void fts_ts_late_probe(struct work_struct *work)
     }
     fts_probed = true;
 
-    fts_extra_proc_init();
     ret = fts_register_psenable_callback();
     if (ret) {
         pr_err("jyx %s fail ret = %d\n", __func__, ret);

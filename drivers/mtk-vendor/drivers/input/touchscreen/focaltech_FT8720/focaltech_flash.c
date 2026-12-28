@@ -1339,6 +1339,8 @@ static void fts_fwupg_work(struct work_struct *work)
         fts_esdcheck_switch(upg->ts_data, ENABLE);
         fts_fire_boot_resume();
 	sprintf(tp_version_info, "[Vendor]Huaxing [TP-IC]:FT8720, [FW]0x%x\n", fw_version);
+        /* Recovery waits for tp_info. Probe alone leaves FW work pending. */
+        fts_extra_proc_init();
     }
 }
 int fts_fwupg_init(struct fts_ts_data *ts_data)
