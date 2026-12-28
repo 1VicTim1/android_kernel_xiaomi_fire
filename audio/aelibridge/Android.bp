@@ -10,7 +10,6 @@ cc_library_shared {
     vendor: true,
     relative_install_path: "soundfx",
     srcs: [
-        ":effectCommonFile",
         "AeliBridge.cpp",
     ],
     defaults: [

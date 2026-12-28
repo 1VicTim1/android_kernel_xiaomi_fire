@@ -29,8 +29,8 @@ PRODUCT_SYSTEM_DEVICE := fire
 PRODUCT_GMS_CLIENTID_BASE := android-xiaomi
 
 PRODUCT_BUILD_PROP_OVERRIDES += \
-    BuildDesc="missi-user 15 AP3A.240905.015.A2 OS2.0.209.0.VMXMIXM release-keys" \
-    BuildFingerprint=Redmi/fire_global/fire:15/AP3A.240905.015.A2/OS2.0.209.0.VMXMIXM:user/release-keys \
+    BuildDesc="missi-user 15 AP3A.240905.015.A2 OS2.0.210.0.VMXMIXM release-keys" \
+    BuildFingerprint=Redmi/fire_global/fire:15/AP3A.240905.015.A2/OS2.0.210.0.VMXMIXM:user/release-keys \
     DeviceName=$(PRODUCT_SYSTEM_DEVICE) \
     DeviceProduct=$(PRODUCT_SYSTEM_NAME) \
     ProductModel=$(PRODUCT_SYSTEM_DEVICE) \

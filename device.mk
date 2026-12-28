@@ -143,16 +143,10 @@ PRODUCT_SOONG_NAMESPACES += \
     hardware/mediatek/libmtkperf_client \
     hardware/mediatek/wlan/wifi_hal
 
-# Feed BufferQueue and HWUI frame events to the MediaTek FPSGO driver.
-$(call soong_config_set_bool,libgui,support_mtk_fpsgo,true)
-
 # Boot animation
 TARGET_SCREEN_HEIGHT := 2400
 TARGET_SCREEN_WIDTH := 1080
 
-# Configstore
-PRODUCT_PACKAGES += \
-    disable_configstore
 
 # Control groups/Task profiles
 PRODUCT_COPY_FILES += \
@@ -160,13 +154,6 @@ PRODUCT_COPY_FILES += \
 
 PRODUCT_AAPT_CONFIG := normal
 PRODUCT_AAPT_PREF_CONFIG := xxhdpi
-
-# DTB
-# The prebuilt-kernel path has no rule for $(PRODUCT_OUT)/dtb.img and
-# vendor_boot.img depends on it, so these copies are required.
-PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)-kernel/dtb.img:dtb.img \
-    $(LOCAL_PATH)-kernel/kernel:kernel
 
 # Fingerprint
 PRODUCT_PACKAGES += \
@@ -292,7 +279,7 @@ PRODUCT_PACKAGES += \
 
 # Power
 PRODUCT_PACKAGES += \
-    android.hardware.power-service.pixel-libperfmgr \
+    android.hardware.power-service.lineage-libperfmgr \
     vendor.mediatek.hardware.mtkpower@1.2-service.stub \
     libmtkperf_client_vendor \
     libmtkperf_client
@@ -362,8 +349,7 @@ PRODUCT_CFI_INCLUDE_PATHS += hardware/mediatek/wlan/wpa_supplicant_8_lib
 PRODUCT_PACKAGES += \
     android.hardware.wifi-service \
     hostapd \
-    wpa_supplicant \
-    libwifi-hal-wrapper
+    wpa_supplicant
 
 
 # Inherit the proprietary files
@@ -373,7 +359,6 @@ PRODUCT_COPY_FILES += \
 $(call inherit-product, vendor/xiaomi/fire/fire-vendor.mk)
 
 
-PRODUCT_PACKAGES += android.hardware.audio.effect.service-aidl.example
 PRODUCT_PACKAGES += android.hardware.audio.effect.service-aidl.fire
 
 # Legacy effect libraries (Dolby) inside the AIDL effect HAL
@@ -406,3 +391,14 @@ PRODUCT_COPY_FILES += $(call find-copy-subdir-files,*,vendor/xiaomi/fire/proprie
 # Expose vendor OEMCrypto to linkerconfig for the Widevine APEX
 PRODUCT_VENDOR_LINKER_CONFIG_FRAGMENTS += \
     $(LOCAL_PATH)/configs/linkerconfig/vendor.json
+
+# Temporary recovery timeout for Fire userdebug bring-up
+ifeq ($(TARGET_BUILD_VARIANT),userdebug)
+PRODUCT_PACKAGES += fire-bootguard
+endif
+
+# Fire first-boot userspace diagnostics
+ifneq (,$(filter userdebug eng,$(TARGET_BUILD_VARIANT)))
+PRODUCT_PACKAGES += logcatd
+PRODUCT_COPY_FILES += $(LOCAL_PATH)/configs/init/init.fire-bootlog.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/init.fire-bootlog.rc
+endif

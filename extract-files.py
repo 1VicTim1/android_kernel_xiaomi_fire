@@ -119,6 +119,7 @@ lib_fixups: lib_fixups_user_type = {
     **lib_fixups,
     (
         'vendor.mediatek.hardware.videotelephony-V1-ndk',
+        'libformatter',
     ): lib_fixup_vendor_suffix,
 }
 
@@ -149,11 +150,47 @@ blob_fixups: blob_fixups_user_type = {
         .replace_needed('libsink.so', 'libsink-mtk.so'),
 
     # Sensors & Camera
+    (
+        'vendor/lib/hw/displayfeature.default.so',
+        'vendor/lib64/hw/displayfeature.default.so',
+        'vendor/lib/libaalservice.so',
+        'vendor/lib/libadaptivehdr.so',
+        'vendor/lib64/libadaptivehdr.so',
+        'vendor/lib/libcolortempmode.so',
+        'vendor/lib64/libcolortempmode.so',
+        'vendor/lib/libdither.so',
+        'vendor/lib64/libdither.so',
+        'vendor/lib/libhistprocess.so',
+        'vendor/lib64/libhistprocess.so',
+        'vendor/lib/libmiBrightness.so',
+        'vendor/lib64/libmiBrightness.so',
+        'vendor/lib/libmiSensorCtrl.so',
+        'vendor/lib64/libmiSensorCtrl.so',
+        'vendor/lib/libpaperMode.so',
+        'vendor/lib64/libpaperMode.so',
+        'vendor/lib/librhytheyecare.so',
+        'vendor/lib64/librhytheyecare.so',
+        'vendor/lib/libsdr2hdr.so',
+        'vendor/lib64/libsdr2hdr.so',
+        'vendor/lib/libsensorndkbridge.so',
+        'vendor/lib64/libsensorndkbridge.so',
+        'vendor/lib/libsre.so',
+        'vendor/lib64/libsre.so',
+        'vendor/lib/libtruetone.so',
+        'vendor/lib64/libtruetone.so',
+        'vendor/lib/libvideomode.so',
+        'vendor/lib64/libvideomode.so',
+    ): blob_fixup()
+        .replace_needed('android.hardware.sensors-V2-ndk.so', 'android.hardware.sensors-V3-ndk.so'),
+
     ('vendor/lib64/libaalservice.so', 'vendor/lib64/libcam.utils.sensorprovider.so'): blob_fixup()
-        .replace_needed('libsensorndkbridge.so', 'android.hardware.sensors@1.0-convert-shared.so'),
+        .replace_needed('libsensorndkbridge.so', 'android.hardware.sensors@1.0-convert-shared.so')
+        .replace_needed('android.hardware.sensors-V2-ndk.so', 'android.hardware.sensors-V3-ndk.so'),
 
     ('vendor/bin/mnld'): blob_fixup()
-        .replace_needed('libsensorndkbridge.so', 'android.hardware.sensors@1.0-convert-shared.so'),
+        .replace_needed('libmnl.so', 'libmnl_vendor.so')
+        .replace_needed('libsensorndkbridge.so', 'android.hardware.sensors@1.0-convert-shared.so')
+        .replace_needed('android.hardware.sensors-V2-ndk.so', 'android.hardware.sensors-V3-ndk.so'),
 
     # Graphics AIDL NDK V7 upgrade
     (

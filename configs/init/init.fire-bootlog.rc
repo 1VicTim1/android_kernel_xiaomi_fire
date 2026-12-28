@@ -1,0 +1,31 @@
+# Fire userdebug boot diagnostics. Keep four rotated files and the current log.
+on early-init && property:ro.debuggable=1
+    write /dev/kmsg "fire-bootlog: early-init"
+
+on fs && property:ro.debuggable=1
+    write /dev/kmsg "fire-bootlog: fs"
+
+on post-fs-data && property:ro.debuggable=1
+    mkdir /data/misc/logd 0700 logd log
+    write /dev/kmsg "fire-bootlog: post-fs-data"
+    start fire-bootlog
+    start fire-prevlog
+
+on zygote-start && property:ro.debuggable=1
+    write /dev/kmsg "fire-bootlog: zygote-start"
+
+on property:sys.boot_completed=1 && property:ro.debuggable=1
+    write /dev/kmsg "fire-bootlog: boot_completed"
+    stop fire-bootlog
+
+service fire-bootlog /system/bin/logcatd -b main -b system -b events -b crash -v threadtime -v year -v usec -f /data/misc/logd/fire-boot.txt -r 8192 -n 4
+    class late_start
+    disabled
+    user logd
+    group log
+
+service fire-prevlog /system/bin/logcatd -L -d -b main -b system -b events -b crash -v threadtime -f /data/misc/logd/fire-previous.txt -r 2048 -n 1
+    disabled
+    oneshot
+    user logd
+    group log

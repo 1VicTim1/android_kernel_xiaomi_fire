@@ -1,21 +1,19 @@
 [
   {
-    "repository": "crdroidandroid/android_device_mediatek_sepolicy_vndr",
+    "repository": "LineageOS/android_device_mediatek_sepolicy_vndr",
     "target_path": "device/mediatek/sepolicy_vndr",
-    "branch": "16.0"
+    "branch": "lineage-24.0",
+    "remote": "github"
   },
   {
-    "repository": "crdroidandroid/android_hardware_mediatek",
+    "repository": "LineageOS/android_hardware_mediatek",
     "target_path": "hardware/mediatek",
-    "branch": "16.0"
+    "branch": "lineage-24.0",
+    "remote": "github"
   },
   {
     "repository": "crdroidandroid/android_hardware_xiaomi",
     "target_path": "hardware/xiaomi"
-  },
-  {
-    "repository": "crdroidandroid/android_device_xiaomi_fire-kernel",
-    "target_path": "device/xiaomi/fire-kernel"
   },
   {
     "repository": "crdroidandroid/proprietary_vendor_xiaomi_fire",

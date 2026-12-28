@@ -5,7 +5,6 @@
 #
 
 DEVICE_PATH := device/xiaomi/fire
-KERNEL_PATH := device/xiaomi/fire-kernel
 
 BUILD_BROKEN_DUP_RULES := true
 
@@ -87,31 +86,18 @@ TARGET_SCREEN_DENSITY := 440
 # Init
 $(call soong_config_set,libinit,vendor_init_lib,libinit_fire)
 
-# Kernel
-TARGET_KERNEL_SOURCE := $(KERNEL_PATH)/kernel-headers
-BOARD_USES_GENERIC_KERNEL_IMAGE := true
-TARGET_NO_KERNEL_OVERRIDE := true
+# Kernel (6.12, built from source)
+TARGET_KERNEL_SOURCE := kernel/xiaomi/fire
+TARGET_KERNEL_CONFIG_EXT := $(DEVICE_PATH)/kernel/fire_defconfig
+TARGET_KERNEL_CLANG_COMPILE := true
+TARGET_KERNEL_ADDITIONAL_FLAGS += LLVM=1
 BOARD_KERNEL_IMAGE_NAME := Image.gz
+BOARD_USES_GENERIC_KERNEL_IMAGE := true
 
+# No MT6768 board DTS in the kernel tree. Use the paired Global 2.210 images.
 BOARD_INCLUDE_DTB_IN_BOOTIMG := true
-
-# Kernel (prebuilt)
-TARGET_FORCE_PREBUILT_KERNEL := true
-TARGET_PREBUILT_KERNEL := $(KERNEL_PATH)/kernel
-TARGET_PREBUILT_DTB := $(KERNEL_PATH)/dtb.img
-BOARD_PREBUILT_DTBOIMAGE := $(KERNEL_PATH)/dtbo.img
-
-BOARD_SYSTEM_KERNEL_MODULES := $(wildcard $(KERNEL_PATH)/system_dlkm/*.ko)
-BOARD_SYSTEM_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PATH)/system_dlkm/modules.load))
-
-BOARD_VENDOR_KERNEL_MODULES := $(wildcard $(KERNEL_PATH)/vendor_dlkm/*.ko)
-BOARD_VENDOR_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PATH)/vendor_dlkm/modules.load))
-
-BOARD_VENDOR_RAMDISK_KERNEL_MODULES := $(wildcard $(KERNEL_PATH)/vendor_ramdisk/*.ko)
-BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PATH)/vendor_ramdisk/modules.load))
-BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PATH)/vendor_ramdisk/modules.load.recovery))
-
-BOOT_KERNEL_MODULES := $(BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD) $(BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD)
+BOARD_PREBUILT_DTBIMAGE_DIR := $(DEVICE_PATH)/kernel/dtb
+BOARD_PREBUILT_DTBOIMAGE := $(DEVICE_PATH)/kernel/dtbo.img
 
 # Partitions
 BOARD_FLASH_BLOCK_SIZE := 131072
@@ -226,7 +212,7 @@ BOARD_AVB_VENDOR_BOOT_ROLLBACK_INDEX_LOCATION := 4
 BOARD_WLAN_DEVICE := MediaTek
 WPA_SUPPLICANT_VERSION := VER_0_8_X
 BOARD_WPA_SUPPLICANT_DRIVER := NL80211
-BOARD_HOSTAPD_PRIVATE_LIB := lib_driver_cmd_mt66xx
+BOARD_HOSTAPD_PRIVATE_LIB := lib_driver_cmd_mtk
 BOARD_HOSTAPD_DRIVER := $(BOARD_WPA_SUPPLICANT_DRIVER)
 BOARD_WPA_SUPPLICANT_PRIVATE_LIB := $(BOARD_HOSTAPD_PRIVATE_LIB)
 WIFI_FEATURE_HOSTAPD_11AX := true
@@ -249,15 +235,6 @@ WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY := true
 # Inherit the proprietary files
 include vendor/xiaomi/fire/BoardConfigVendor.mk
 
-# The extracted vendor config may carry a legacy fire-prebuilt path.
-# Fire's HOS2 kernel and DT images are supplied by fire-kernel.
-KERNEL_PATH := device/xiaomi/fire-kernel
-TARGET_FORCE_PREBUILT_KERNEL := true
-TARGET_PREBUILT_KERNEL := $(KERNEL_PATH)/kernel
-TARGET_PREBUILT_DTB := $(KERNEL_PATH)/dtb.img
-BOARD_PREBUILT_DTBOIMAGE := $(KERNEL_PATH)/dtbo.img
-
-
 # Use Fire's stock init.mt6768.usb.rc instead of the generic MediaTek one.
 SOONG_CONFIG_NAMESPACES += mediatek_gadget
 SOONG_CONFIG_mediatek_gadget += use_custom_usb_gadget_rc
@@ -265,3 +242,8 @@ SOONG_CONFIG_mediatek_gadget_use_custom_usb_gadget_rc := true
 
 # HIDL interfaces exported by the MTK Power compatibility stub.
 DEVICE_MANIFEST_FILE += device/xiaomi/fire/configs/vintf/mtkpower-stub.xml
+
+# Only install the bootguard policy with the userdebug binary.
+ifeq ($(TARGET_BUILD_VARIANT),userdebug)
+SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/xiaomi/fire/sepolicy/bootguard
+endif

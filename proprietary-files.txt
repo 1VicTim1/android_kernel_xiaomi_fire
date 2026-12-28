@@ -28,7 +28,7 @@ vendor/lib/libladder.so|02a66f62747a06ffc79c22d788b52a7804e7fd42
 #y vendor/lib/libmediautils_vendor.so
 #y vendor/lib/libtinyalsav2.so
 #y vendor/lib/server_configurable_flags.so
-vendor/lib/vendor.mediatek.hardware.audio-V1-ndk.so|8fdac96f43ac54792294b0e47a7d5b84aa474d21
+#vendor/lib/vendor.mediatek.hardware.audio-V1-ndk.so;MODULE_SUFFIX=_vendor|8fdac96f43ac54792294b0e47a7d5b84aa474d21
 vendor/lib64/hw/audio.primary.default.so|25764919c71cd1dd68432c232e0297627010a6c8
 vendor/lib64/hw/audio.primary.mt6768.so;DISABLE_CHECKELF|733a5ea2092f266470282bccc30543019166b844|efd11cac2d7559faffb51f561a7cca614b9e0f21
 # vendor/lib64/hw/audio.r_submix.default.so
@@ -48,7 +48,7 @@ vendor/lib64/libladder.so|db21530e99b7838e93d8f30926a9208a447bf502
 #y vendor/lib64/libmediautils_vendor.so
 #y vendor/lib64/libtinyalsav2.so
 #y vendor/lib64/server_configurable_flags.so
-vendor/lib64/vendor.mediatek.hardware.audio-V1-ndk.so|b12407187926a0b4b5311671688f7b9d9407504e
+#vendor/lib64/vendor.mediatek.hardware.audio-V1-ndk.so;MODULE_SUFFIX=_vendor|b12407187926a0b4b5311671688f7b9d9407504e
 
 # Audio (FX modules)
 # vendor/lib/soundfx/libaecsw.so
@@ -286,7 +286,7 @@ vendor/lib/hw/android.hardware.bluetooth.audio@2.1-impl.so|6e341484c56e9ea6a30f1
 #y vendor/lib/libbluetooth_audio_session_aidl.so
 vendor/lib/libbluetooth_audio_session_mediatek.so|18a7eab772edd4ad8cd41d2b085fb3d256d51468
 vendor/lib/vendor.mediatek.hardware.audio@6.1.so|ff7431e73d5cb51a349788d473893790ada16aa9
-vendor/lib/vendor.mediatek.hardware.bluetooth.audio-V1-ndk.so|d024746f5fb23f7bb1ff201d8f5422ec119dfdcb
+#vendor/lib/vendor.mediatek.hardware.bluetooth.audio-V1-ndk.so;MODULE_SUFFIX=_vendor|d024746f5fb23f7bb1ff201d8f5422ec119dfdcb
 #y vendor/lib/vendor.mediatek.hardware.bluetooth.audio@2.1.so|6090bf9df8dc8eeeb7abdc1a763efdc57aac2d1b
 #y vendor/lib/vendor.mediatek.hardware.bluetooth.audio@2.2.so|8c465a0118e5d07f1bb1d11faf5b2dde9a5e6413
 vendor/lib64/hw/android.hardware.bluetooth.audio@2.0-impl.so|4413b7e0d84ceb347a03981c8a1928ed181c3c87
@@ -299,7 +299,7 @@ vendor/lib64/hw/android.hardware.bluetooth.audio@2.1-impl.so|72e02c75ad75a1efd6d
 #y vendor/lib64/libbluetooth_audio_session_aidl.so
 vendor/lib64/libbluetooth_audio_session_mediatek.so|a864f3217581afd3d757ae842e11078daf5f8535
 vendor/lib64/vendor.mediatek.hardware.audio@6.1.so|faa53e613772f705d7359e9ab35d09504980c656
-vendor/lib64/vendor.mediatek.hardware.bluetooth.audio-V1-ndk.so|f20b18b75f951b2b38642ed95e2f57647861e88e
+#vendor/lib64/vendor.mediatek.hardware.bluetooth.audio-V1-ndk.so;MODULE_SUFFIX=_vendor|f20b18b75f951b2b38642ed95e2f57647861e88e
 #y vendor/lib64/vendor.mediatek.hardware.bluetooth.audio@2.1.so|9ec00dbff22823ede8fec804b8d18bd1f7e34908
 #y vendor/lib64/vendor.mediatek.hardware.bluetooth.audio@2.2.so|7e827abdb7bb53d6a56becf0a9e1556e5991c6f8
 
@@ -360,7 +360,7 @@ vendor/lib64/libarcsoft_low_light_hdr.so|ce394e7fae0cd84c4e1c8a3a16228f7f02f03a3
 vendor/lib64/libcam.hal3a.log.so|d0197b0746be396e854d4e632789ed57517f155a
 vendor/lib/libcam.halsensor.hwintegration.isp4t.so|482ce32a58a1ac2e366d39755ba36a8ba7d0da2d
 vendor/lib64/libcam.halsensor.hwintegration.isp4t.so|121613ccf83ab5758277d0fb59329883f5224d85
-vendor/lib64/libcam.halsensor.so|f6fe285eb1a009d3796a4003ae6f5da16f1b8e8f
+vendor/lib64/libcam.halsensor.so|cd288047b2a45b93d4d1bc28634e13cca47ad06a
 vendor/lib64/libcam.iopipe.so|0567a3dd17fda37562c45b8bfbb16a645f81e9da
 vendor/lib64/libcamalgo.dngop.so|6c0b4e41ac6cd486d314b8aa5f772572912b834b
 vendor/lib64/libcamalgo.fdft.so|1b3ec7a65424be9a65f9c2a41794faa894d56032
@@ -371,7 +371,7 @@ vendor/lib64/libcamalgo.utility.so|f2d7be5c4eaefe401a44f7f17e13abf578cebc9d
 vendor/lib64/libcamdrv_isp.so|c63305dd2f938656dc3fc34ac2b34779096bca53
 vendor/lib64/libcamdrv_tuning_mgr.so|6f1de2adb10c3a7a877e9203b110b5d46b6d5aa4
 vendor/lib64/libcamdrv_twin.so|c01b1517e32863c88bf96436554d0e8c70fb8e8a
-vendor/lib64/libcameracustom.so|7308e3d4d123630448dccd58fec9f3c57f183a85
+vendor/lib64/libcameracustom.so|0f7faa940b715bea9c813ba5247945ff0e233a1d
 vendor/lib/imx355_sunny_mipi_raw_tuning.so|62b66389189eb227ed636b1c848ac6b98fa6fa75
 vendor/lib/ov02b10_truly_mipi_raw_tuning.so|03d070f89155c0552b185bc300502c116ef91401
 vendor/lib/ov50d40_truly_mipi_raw_tuning.so|f5e3cc57714ecc87daadd6e1f5940884349d38b9
@@ -473,9 +473,9 @@ vendor/etc/init/android.hardware.cas@1.2-service.rc|4ef156b8d8a06e944c26e376758f
 vendor/etc/vintf/manifest/android.hardware.cas@1.2-service.xml|0c971c7d3aba26099d95edd1136c868bd75dab4b
 
 # Context hub
-vendor/bin/hw/android.hardware.contexthub-service.tinysys|6ab1e1364e2c5bbf68ddeaa950364cb3aa5b71cd|444f086bede3c25878582b8fdb6c940199f8a2e8
-vendor/lib64/chre_atoms_log.so|fdd90a25efcbbace4375880a4ec03ccdaa2fa117
-vendor/lib64/chremetrics-cpp.so|c8d07640f362c4f2665efcc508811d13ab2caa45
+#vendor/bin/hw/android.hardware.contexthub-service.tinysys;MODULE_SUFFIX=_fire|6ab1e1364e2c5bbf68ddeaa950364cb3aa5b71cd|444f086bede3c25878582b8fdb6c940199f8a2e8
+#vendor/lib64/chre_atoms_log.so|fdd90a25efcbbace4375880a4ec03ccdaa2fa117
+#vendor/lib64/chremetrics-cpp.so|c8d07640f362c4f2665efcc508811d13ab2caa45
 
 # Display
 #y system_ext/lib/vendor.mediatek.hardware.composer_ext-V1-ndk.so
@@ -554,7 +554,7 @@ vendor/lib/egl/libMEOW_data.so|a3c68650eff3cb3c29897d538283f05756211276
 vendor/lib/egl/libMEOW_gift.so|9c9fef9d2d0100177f4df4f4ca83d38807677b75
 vendor/lib/egl/libMEOW_qt.so|4d8c4bec788e31898075a7b445c1be128be55540
 vendor/lib/egl/libMEOW_trace.so|daca066fabea823ccda3cf0156a50a6871947602
-vendor/lib/hw/displayfeature.default.so|fc1b59321e39a59a02573f89f8da5e299f403e9f
+vendor/lib/hw/displayfeature.default.so|fc1b59321e39a59a02573f89f8da5e299f403e9f|7b683665e69bcde3728d047eec9545685c8c594e
 vendor/lib/hw/gralloc.default.so|3e77e1655395a7807389d06011458f86b1a142c6
 vendor/lib/hw/vendor.mediatek.hardware.pq_aidl-impl.so|c5a3dbefbb11c74e8c3a62058a0619120f4a1083
 vendor/lib/hw/vulkan.mali.so|9aaaf1e98b41bb8ac1368bf9dec33e29a2292444
@@ -564,28 +564,28 @@ vendor/lib/libFrameRecord.so|eba8a75ca7c0a0acde0bedadad5ec946e09fcd96
 vendor/lib/libMiDispDevManager.so|becc118c4c4b0aad858fa3ea6a901c0de093ade0
 vendor/lib/libNoFpsActor.so|bf811960fc47a59e20c008728b150ffc51e8ce9a
 vendor/lib/libaal_sec.so|d48e84f7204c7dcdbd11ed6dfb03709f3f5e520e
-vendor/lib/libaalservice.so|711994a96ac2130a7df1e0c14c26b97f2f4960ba
-vendor/lib/libcolortempmode.so|ec7e27a6d188b9d5fa2f14f4c8de56649ee3be1a
+vendor/lib/libaalservice.so|711994a96ac2130a7df1e0c14c26b97f2f4960ba|a677cdf684893165e6d2b7b3b11550876991e5da
+vendor/lib/libcolortempmode.so|ec7e27a6d188b9d5fa2f14f4c8de56649ee3be1a|9157d96fc944383581ed4994f1405910bb42fb0a
 vendor/lib/libcomposer_ext.so|7744f92065fc7310f9be50d136e6db3606be65e3
-vendor/lib/libdither.so|ffe6c02ffbe395333690fa05c00c267f4f33495d
+vendor/lib/libdither.so|ffe6c02ffbe395333690fa05c00c267f4f33495d|9730841da78637c9ccbad4d06d5455e5f3911daf
 vendor/lib/libeyecare.so|0950b396d43e9a39f0813cac28c32ca4935f5c80
 vendor/lib/libgpu_aux.so|7765f3dc17d042a1a5f9dcb8a69ba78f1ceeaa9c
 vendor/lib/libgpud.so|9b8543f5e2636d70e66d5b00a5a4eaa24e10cd21|d0d8a88748f5527a6b4f06c3b54b9616069e95fa
 vendor/lib/libgralloc_metadata.so|86b09c1c920c092946c9c36cfc036338cba0493e
 vendor/lib/libgralloctypes_mtk.so|d1f4658da5220bab1f8bc2e8d2d68f2a93249e64
-vendor/lib/libmiBrightness.so|5a07fe2cd9926219da7b003cd12617d378a5649d
-vendor/lib/libmiSensorCtrl.so|7297a2f4b184583c06bf3ca68871f90f21c29bdf
+vendor/lib/libmiBrightness.so|5a07fe2cd9926219da7b003cd12617d378a5649d|a964795b4dc51b619c79e0b18a612ed8467c89ff
+vendor/lib/libmiSensorCtrl.so|7297a2f4b184583c06bf3ca68871f90f21c29bdf|ccf5548153ed429c2399a110f242838a52c13cce
 vendor/lib/libmiXmlParser.so|2932e174a1d8177a18f6de01b86c0bb87f53eaf6
 vendor/lib/libmi_dspp.so|74ed2a10bae12948e77cf60476e5c7c314f3f31b
-vendor/lib/libpaperMode.so|05b26362fe6a5f5455b266a4b49897051d01a3db
+vendor/lib/libpaperMode.so|05b26362fe6a5f5455b266a4b49897051d01a3db|39c8521d2d9843d058140bc1c63271f4dd5b871c
 vendor/lib/libpqframework.so|ccc81d44d921a35b234ed4fe02cd864121e38c4e
 #y vendor/lib/libpqparamparser.so
 vendor/lib/libpqxmlparser.so|17f0ea87e55f235522a62c5a7c44104fbddd34f4
-vendor/lib/libsdr2hdr.so|563bd1f264078844e10030f4487924a64e0d3a54
-vendor/lib/libsensorndkbridge.so|d99ac2b0b4f6a1fa5e842cd1d29792783645360f
-vendor/lib/libsre.so|35ac3c19ed2cba6936fbe8349b5f0a5c0f3da270
-vendor/lib/libtruetone.so|8b41566f7bda8e481b90e677fbc6d6de80218310
-vendor/lib/libvideomode.so|21930d45f92aa18b6be847739d7624aa42c910f4
+vendor/lib/libsdr2hdr.so|563bd1f264078844e10030f4487924a64e0d3a54|43280b67a3f5bef26636e29ca89bc3f42bc881ae
+vendor/lib/libsensorndkbridge.so|d99ac2b0b4f6a1fa5e842cd1d29792783645360f|494559a2ab57542bdf32370b04763190578bf3a2
+vendor/lib/libsre.so|35ac3c19ed2cba6936fbe8349b5f0a5c0f3da270|88c042e7f9e41259c48c3d31ad8fb9c4d58db6c0
+vendor/lib/libtruetone.so|8b41566f7bda8e481b90e677fbc6d6de80218310|7a268e7f9fd81329f87c103fc851c3e3611372ba
+vendor/lib/libvideomode.so|21930d45f92aa18b6be847739d7624aa42c910f4|21a65fd58b1caa4ae648e2bedc09aec369172776
 vendor/lib/vendor.mediatek.hardware.composer_ext-V1-ndk.so|154ffa71f9b168b447eb77f1463ac72853caee72
 vendor/lib/vendor.mediatek.hardware.composer_ext@1.0.so|c06b2110f1bd2830623936af53da8ee1882fd2ef
 vendor/lib/vendor.mediatek.hardware.mmagent-V1-ndk.so|7b55dbd9b531fd4990e524be03eb072f92021fef
@@ -609,7 +609,7 @@ vendor/lib64/egl/libMEOW_data.so|da2e47186fdfee2a28c587126891796374beebb4
 vendor/lib64/egl/libMEOW_gift.so|871ff3d4056ec13dc7d80d76d151ea234100a195
 vendor/lib64/egl/libMEOW_qt.so|e4ca99d0974956951c39b6f0060f27a5b0d71ee8
 vendor/lib64/egl/libMEOW_trace.so|99c7ed22639e0822f89aae29fd0b5b490cdfd42f
-vendor/lib64/hw/displayfeature.default.so|aedcbe8caae1bc20d589925a7c37dc1eb13cf514
+vendor/lib64/hw/displayfeature.default.so|aedcbe8caae1bc20d589925a7c37dc1eb13cf514|53fdf4abc2cc00b8e778e059fe569e0b8f9d1bf9
 vendor/lib64/hw/gralloc.default.so|73085333afdee173f0b4b2b1e938b0a70d814e4f
 vendor/lib64/hw/hwcomposer.mt6768.so|9ee29bee6c36a211273431c6c73c3d03b51ab19a
 vendor/lib64/hw/vendor.mediatek.hardware.pq_aidl-impl.so|a83af977ddde7f785048120600a425d78f8bbfa5|a2bba5b4d4d5c81fb21175f9a31927da82824806
@@ -620,29 +620,29 @@ vendor/lib64/libFrameRecord.so|9537c1b2050012ee96ec4dda3443e1ba8f1f602b
 vendor/lib64/libMiDispDevManager.so|1d8172c25d0ecd00c15dc78ed391f23ee8a5dc04
 vendor/lib64/libNoFpsActor.so|aad473805c12970e67660f1de0feccfc318497ff
 vendor/lib64/libaal_sec.so|158d97fcc0d4586f2c4d0916dfe485feb0408b81
-vendor/lib64/libaalservice.so|78f3becbe020f85adc1bf3e59d72ee8d97c15e56|6aa45a0d1bb79da782c0cdb8c4779ce9d875da41
-vendor/lib64/libcolortempmode.so|5dae353978f937199d8cfcac713f394303aaad1d
+vendor/lib64/libaalservice.so|78f3becbe020f85adc1bf3e59d72ee8d97c15e56|a28c26cad862e54bf2678efbbcc2ba6ee1b37615
+vendor/lib64/libcolortempmode.so|5dae353978f937199d8cfcac713f394303aaad1d|13639d3a31b7d41ca468d4f8b95d950f722f7932
 vendor/lib64/libcomposer_ext.so|f263b48b10c0009e63208cdb2c4130a7f06471bb
-vendor/lib64/libdither.so|4cbf17abf6f06843a9fdd7cbdc8b71ea836c3980
+vendor/lib64/libdither.so|4cbf17abf6f06843a9fdd7cbdc8b71ea836c3980|3bc8859275cfacbb4e2cd142179bc4a5666d7418
 vendor/lib64/libeyecare.so|32f23e18907a689aa9ca71d63f772f2f3edd2e05
 vendor/lib64/libgpu_aux.so|f0929a172283c6116d8e0215d4b184045076cb9d
 vendor/lib64/libgpud.so|696988f20371a78db34a1f86e23c3f8a3afc789c|24625953c9dc5e68486dea457ad8a27d811a5aed
 vendor/lib64/libgralloc_metadata.so|ce484205b26c7d8746493090e9c28656ea6a2322
 vendor/lib64/libgralloctypes_mtk.so|e0bc67b5802e05b3b5e31f9782023568196c77a8
-vendor/lib64/libmiBrightness.so|e2d1d65982697809a43989411bcd62f37d0e2615
-vendor/lib64/libmiSensorCtrl.so|42b7a6d0eb726295e5605644f068d5b277e4c7c5
+vendor/lib64/libmiBrightness.so|e2d1d65982697809a43989411bcd62f37d0e2615|9ccbcdf8e3426b54329e1f346dde49f807ca5ac5
+vendor/lib64/libmiSensorCtrl.so|42b7a6d0eb726295e5605644f068d5b277e4c7c5|70f49da43ff9006fef55caf5a24a8c2558c551f0
 vendor/lib64/libmiXmlParser.so|7f918fe65f331421aa9c46b9d0a5f8920cfa86bd
 vendor/lib64/libmi_dspp.so|f607674d2360fd7339b2eeb2737e8e6f67feed82
-vendor/lib64/libpaperMode.so|52a1cde17514b0165123b9d7734febb7c2943b31
+vendor/lib64/libpaperMode.so|52a1cde17514b0165123b9d7734febb7c2943b31|dc9ea7f03863079229e4ba13292a9ea5d466776a
 vendor/lib64/libpqframework.so|14652108e5346d9440d1e9bae112a1973ff6f390
 #y vendor/lib64/libpqparamparser.so
 vendor/lib64/libpqxmlparser.so|73007296ad0a7208bbea2f93f53964999cb21e8c
-vendor/lib64/libsdr2hdr.so|5196ec52f215717ee11a04e703a514a590a650f5
-vendor/lib64/libsensorndkbridge.so|7da19c81f84ac04d7e0058f79b7272bd9500166b
+vendor/lib64/libsdr2hdr.so|5196ec52f215717ee11a04e703a514a590a650f5|18e92bf2b326109d0bbc5f856128301439bc8338
+vendor/lib64/libsensorndkbridge.so|7da19c81f84ac04d7e0058f79b7272bd9500166b|f6bc1f84599d73b7e28ecea474c9b9882083580e
 vendor/lib64/libsilkybrightnesscore.so|71fbda3a4f298edc9345d08e846a80abca59b47d
-vendor/lib64/libsre.so|2d63f61347a47437d74352fdb30dda3a9cf78404
-vendor/lib64/libtruetone.so|f3b6a7acd58f99d5dafb00522488f38b518ce43d
-vendor/lib64/libvideomode.so|cbc45a286523a1fbeecaf454c6a6f4bdb288c020
+vendor/lib64/libsre.so|2d63f61347a47437d74352fdb30dda3a9cf78404|b809f8c1525f9ea51c3a95c09e403c0b85d813bc
+vendor/lib64/libtruetone.so|f3b6a7acd58f99d5dafb00522488f38b518ce43d|17470d1e18aa970c460933b7f96c05e47c5e9a25
+vendor/lib64/libvideomode.so|cbc45a286523a1fbeecaf454c6a6f4bdb288c020|20f83c18f93f278cbb5e0ba614b5a5e4c36a8573
 vendor/lib64/vendor.mediatek.hardware.composer_ext-V1-ndk.so|894911f3c120dcda9072f9442c337fd89e24dc24
 vendor/lib64/vendor.mediatek.hardware.composer_ext@1.0.so|56ab02229d3d5dff678b5c78d4715b2402bc6e85
 vendor/lib64/vendor.mediatek.hardware.mmagent-V1-ndk.so|e1e48c29d7640522f31565164e960d293ca55d78
@@ -845,7 +845,7 @@ vendor/lib/libcodec2_vpp_fa_plugin.so|39b2d8d1fc225ccea9d2f996688dcf4fc451c6cf
 vendor/lib/libcodec2_vpp_mi_plugin.so|d0d57653d17ea8866dc33ce19ca84953b6019066
 vendor/lib/libcodec2_vpp_qt_plugin.so|eb50657c4fea3be83bdc4c7db1b93c42512ab910
 vendor/lib/libcodec2_vpp_rs_plugin.so|e67babc552f384bb3bfea7e616cbf873a5fc7d5b
-vendor/lib/libformatter.so|f96662519bf597c6dbf7f2cc950f2e64cdb23672
+vendor/lib/libformatter.so;MODULE_SUFFIX=_vendor|f96662519bf597c6dbf7f2cc950f2e64cdb23672
 #y vendor/lib/libsfplugin_ccodec_utils.so
 #y vendor/lib/libstagefright_aidl_bufferpool2.so
 #y vendor/lib/libstagefright_bufferpool@2.0.1.so
@@ -863,7 +863,7 @@ vendor/lib64/libcodec2_vpp_fa_plugin.so|0637083f97fd4ff06947c13c103b813e7b416a59
 vendor/lib64/libcodec2_vpp_mi_plugin.so|328dc59de08dd3e2640f41a55351fc0c775f8d35
 vendor/lib64/libcodec2_vpp_qt_plugin.so|70179706fd66a5578162dd7448f0d93d6fa78fe7
 vendor/lib64/libcodec2_vpp_rs_plugin.so|52c6cf54372b3b2f3767de15f73acf24b4c19dfa
-vendor/lib64/libformatter.so|33153b50c8513bff090f5c40f36fdb7a98ab3687
+vendor/lib64/libformatter.so;MODULE_SUFFIX=_vendor|33153b50c8513bff090f5c40f36fdb7a98ab3687
 #y vendor/lib64/libsfplugin_ccodec_utils.so
 #y vendor/lib64/libstagefright_aidl_bufferpool2.so
 #y vendor/lib64/libstagefright_bufferpool@2.0.1.so
@@ -966,7 +966,7 @@ vendor/etc/init/vendor.mediatek.hardware.mtkpower@1.0-init.rc|7e3c98e23f16eb79cd
 vendor/lib/hw/power.default.so|f02387b672fc28a0d41f21bdfb081820566d105e
 #vendor/lib/hw/vendor.mediatek.hardware.mtkpower-aidl-impl.so|f3fc278b9cbc43ba68206082c2686d5c62b31313
 vendor/lib/libpower_timer.so|a92a8253f1ba7e03e40b87342255f7f173da0111
-vendor/lib/vendor.mediatek.hardware.mtkpower-V2-ndk.so|6ac87008d13a30d5d9bb13f50546b0ab938fac2a
+#vendor/lib/vendor.mediatek.hardware.mtkpower-V2-ndk.so;MODULE_SUFFIX=_vendor|6ac87008d13a30d5d9bb13f50546b0ab938fac2a
 #y vendor/lib/vendor.mediatek.hardware.mtkpower@1.0.so
 #y vendor/lib/vendor.mediatek.hardware.mtkpower@1.1.so
 #y vendor/lib/vendor.mediatek.hardware.mtkpower@1.2.so
@@ -974,14 +974,14 @@ vendor/lib/vendor.mediatek.hardware.mtkpower_applist-V2-ndk.so|45cedf75aebd71376
 vendor/lib64/hw/power.default.so|0a0e8ed68d8d432453fe94752aab22620cc501bc
 #vendor/lib64/hw/vendor.mediatek.hardware.mtkpower-aidl-impl.so|30164675e1d7f8c7393e706a50c48bab4cc04c09
 vendor/lib64/libpower_timer.so|a1ee8ea29a017d6511ec37cfec3e177d4f33d12b
-vendor/lib64/vendor.mediatek.hardware.mtkpower-V1-ndk.so|c98b96ccf0f56836768ac9e4deb55b345403a3b2
-vendor/lib64/vendor.mediatek.hardware.mtkpower-V2-ndk.so|8eb2f7347f24330dc7c17e4524baed0dcfa91f62
+#vendor/lib64/vendor.mediatek.hardware.mtkpower-V1-ndk.so;MODULE_SUFFIX=_vendor|c98b96ccf0f56836768ac9e4deb55b345403a3b2
+#vendor/lib64/vendor.mediatek.hardware.mtkpower-V2-ndk.so;MODULE_SUFFIX=_vendor|8eb2f7347f24330dc7c17e4524baed0dcfa91f62
 #y vendor/lib64/vendor.mediatek.hardware.mtkpower@1.0.so
 #y vendor/lib64/vendor.mediatek.hardware.mtkpower@1.1.so
 #y vendor/lib64/vendor.mediatek.hardware.mtkpower@1.2.so
 vendor/lib64/vendor.mediatek.hardware.mtkpower_applist-V2-ndk.so|068fad25f6072f2603ca2193e0c8423a82e0a101
 
-# Radio (MTK AIDL RIL & Hardware HAL) - from Xiaomi fire OS2.0.209.0
+# Radio (MTK AIDL RIL & Hardware HAL) - from Xiaomi fire OS2.0.210.0
 vendor/bin/ccci_mdinit|a1b1baaaacd7959ec381f8d9d3840af48a7a469d
 vendor/bin/ccci_rpcd|de11b2a64e8154c4915892011523fc94d1f63dba
 vendor/bin/gsm0710muxd|dc6626bd5cf256ff8166f663dc58b76185a2b503
@@ -1020,14 +1020,14 @@ vendor/lib64/libccci_util.so|0821800c96a4e62bd12ea9da963b628a40d95fcf
 vendor/lib64/libcurl_xcap_md.so|39f6af523cc0823a9e92483b7cd05651fc5ff3dd
 vendor/lib64/libmipc.so|bc35bdf4675a471d11826e22d294e57af9fac875
 vendor/lib64/libmnetlink_v104.so|4f480a60f1ac096218b3000d1197ab0ca112b9c3
-vendor/lib64/libmtk-ril.so|a7edec055ef394675b2dfd146f1e26e5963e2b55
+vendor/lib64/libmtk-ril.so|a459ac4d24f4dc1d20cf8d0870441fbd9a00d0a9
 vendor/lib64/libmtkconfig.so|d99027c2b7d5f7bbca6f84dd1c804f43ae88bbab
 vendor/lib64/libmtkconfigutils.so|6a29c2f68596b0e2a54eae42f4f0bcc9bc32d6a8
 vendor/lib64/libmtkcutils.so|10b46386af5d1ffdbe9b2f84253d6181b03902bf
 vendor/lib64/libmtkhardware_legacy.so|688b417bdf3b1595503e8ab820fd6f5d088bad5f
 vendor/lib64/libmtkproperty.so|33766554e6943d41f0e4a78ba2a272c500f5245c
 vendor/lib64/libmtkrillog.so|2470709e54b68923cd060408913d1527edf0a8e0
-vendor/lib64/libmtkrilutils.so|fa184456f7ac8fd1e31cfcee8c7d78902c3d2127
+vendor/lib64/libmtkrilutils.so|33a0bd022440c4ceed4082e1e9e8d7aeb0809cfe
 vendor/lib64/libmtkutils.so|17bed2673713ae55feb63bccfcebb805e989e0ec
 vendor/lib64/libratconfig.so|f0e51d8aa0dc55c11aa0bf117578fe8d49bdf64a
 vendor/lib64/librilfusion.so|7686ac9704d5e26fee597b808caf1ad7c1f548f6
@@ -1241,7 +1241,7 @@ vendor/bin/hw/vtservice_aidl|df7bca1a1c4ab60f33b862aff71eb5ba94ace411
 vendor/bin/bp_kmsetkey_ca|be70ae199c3160a0385b6942f4b13adac9ac7a64
 # vendor/bin/charge_logger
 # vendor/bin/charon
-vendor/bin/chipinfo|d3abd7452b011408b4b755af117fb5ffb535a165
+vendor/bin/chipinfo;MODULE_SUFFIX=_fire|d3abd7452b011408b4b755af117fb5ffb535a165
 # vendor/bin/consumerird
 # vendor/bin/dconfig
 # vendor/bin/dexecutor
@@ -1273,7 +1273,7 @@ vendor/bin/lib3a.ccu.pm|8054bf0791137c6916bbf6cf60e05698ed2d4503
 # vendor/bin/md_monitor
 # vendor/bin/md_monitor_ctrl
 # vendor/bin/meta_tst
-vendor/bin/mnld|ffd194ca4e1dc6f25ddf105f371485f59155d020|84206409a932657d7b15e5216eefb7c83ad75798
+vendor/bin/mnld|ffd194ca4e1dc6f25ddf105f371485f59155d020|48612b0dd1c39e7857fc6fd81cde6a551a2693a9
 # vendor/bin/mrdump_tool
 # vendor/bin/mrmd_isee
 # vendor/bin/mt6660_calibration
@@ -1354,7 +1354,7 @@ vendor/etc/init/init.bt_drv.rc|e5dae0dee8aa34675cedd2ef4c9c68a45dcd7515
 vendor/etc/init/init.fmradio_drv.rc|8c67dfb2dd784e4936149474f4132b0a78f4ed4c
 # vendor/etc/init/init.fpsgo.rc
 vendor/etc/init/init.gps_drv.rc|37989279b79db8a5d910249c257744aa9efc4589
-vendor/etc/init/init.md_apps.rc|4eba4275df7baedf587bc5b73b371980c3e9276b
+vendor/etc/init/init.md_apps.rc|e16b365a7b8694c0ed4c3fedc0de1b5881dbbb90
 # vendor/etc/init/init.thermal.rc
 vendor/etc/init/init.thermal_manager.rc
 # vendor/etc/init/init.thermalloadalgod.rc|d70cde3b8a1a1607f7a99475b3357a894907458f
@@ -1658,7 +1658,7 @@ vendor/lib/vendor.mediatek.hardware.mbrainj-V1-ndk.so|ca35d083c7d3d88412d357d898
 vendor/lib/vendor.mediatek.hardware.mdmonitor-V1-ndk.so|c7ba6ca03af6ea8d8a8b56fb5baa6c5e74f913ba
 vendor/lib/vendor.mediatek.hardware.mdmonitor@1.0.so|e9a4740eaa747c7eb5a11f985ef2c6a206f3ad78
 vendor/lib/vendor.mediatek.hardware.netdagent-V1-ndk.so|920616c67247244c144d66bf6211e7dc00f9975f
-vendor/lib/vendor.mediatek.hardware.netdagent@1.0.so|9909696855767c3f416c5a69cf201465ec2c8135
+#vendor/lib/vendor.mediatek.hardware.netdagent@1.0.so;MODULE_SUFFIX=_vendor|9909696855767c3f416c5a69cf201465ec2c8135
 vendor/lib/vendor.mediatek.hardware.nvram-V1-ndk.so|48463f7107f3ee585db0649fc6a06129df3e7e92
 vendor/lib/vendor.mediatek.hardware.nwk_opt_new-V1-ndk.so|0298f86ed9643ad2b0343383d426acc7e552c329
 #y vendor/lib/vendor.xiaomi.hardware.misys@1.0.so
@@ -1749,7 +1749,7 @@ vendor/lib64/libcam.hal3a.v3.lsctbl.so|33bda614ad1ce1750e5f16cf5578df90b1dbd27e
 vendor/lib64/libcam.hal3a.v3.so|177079628ff11c75b488a3bb3a1af3ee6b8ca727
 vendor/lib64/libcam.halisp.so|1faf0c8a82bcf28df7dc35a4a9953ba3bdc8639a
 vendor/lib64/libcam.pdtblgen.so|f52acd17a1e7af2c7060279622385243d5e3d944
-vendor/lib64/libcam.utils.sensorprovider.so|b3f4c7af5728ede36bfa95d27e0d6efefbf60ff9|b3f4c7af5728ede36bfa95d27e0d6efefbf60ff9
+vendor/lib64/libcam.utils.sensorprovider.so|b3f4c7af5728ede36bfa95d27e0d6efefbf60ff9|1a14050bfe7e3aa6de536c914740dd526938835f
 vendor/lib64/libcam.vhdr.so|3e7cd2f0f73372d8ad5bba3dd79d0415a903a4df
 vendor/lib64/libcamalgo.3dnr.so|f82968f18a190abbf900c83addde3005c860db4e
 vendor/lib64/libcamalgo.eis.so|49b7294b71581b73e32b3b76d7d4cb0eb11c66dd
@@ -1778,14 +1778,14 @@ vendor/lib64/libcustom_nvram.so|88ff2be987487d21926f9b3f161c4635222ad723
 vendor/lib64/libcvsd_mtk.so|5f5e18fe14b753dbb95e93f6c485e42c7c779b9f
 vendor/lib64/libdecrypt.so|fa55764437445cbee746b8a95cdf939c00820262
 vendor/lib64/libdisplayfeature.so|59543b998c240153b257aaeddd30c0c6441938d5
-vendor/lib/libadaptivehdr.so|eaf7280b3ebd85a260341af68b0615ab42bbbad6
+vendor/lib/libadaptivehdr.so|eaf7280b3ebd85a260341af68b0615ab42bbbad6|59e4b54930fce8ea1a6f0f521b43ab73fd2fc8f6
 vendor/lib/libdisplaylog.so|b116545a4b9cd3fb4f9f90321458278b89a3ce06
-vendor/lib/libhistprocess.so|c97c366fa6e0f3442ae1e6564055e66abcea65a0
-vendor/lib/librhytheyecare.so|6474499130b0daf1b1da8ac4602b041f6afdaaef
-vendor/lib64/libadaptivehdr.so|0c27a11c1c3effadea64b226703fe46bbc14a50b
+vendor/lib/libhistprocess.so|c97c366fa6e0f3442ae1e6564055e66abcea65a0|c83f610f04e1253c670022ee62e3120b48c9cdd3
+vendor/lib/librhytheyecare.so|6474499130b0daf1b1da8ac4602b041f6afdaaef|c300edf8b50827f960e7de71043835351c6a24fa
+vendor/lib64/libadaptivehdr.so|0c27a11c1c3effadea64b226703fe46bbc14a50b|17a6a8dc35487a3a38ae63ceafaed07ba12c5904
 vendor/lib64/libdisplaylog.so|38311c398f230b98a6ffeaf18411e7edc80d30fc
-vendor/lib64/libhistprocess.so|19fc0883d76a75912013e96131ad1ef9f0b78462
-vendor/lib64/librhytheyecare.so|19b264763916d05be306d8fb0ad64d4d134023cb
+vendor/lib64/libhistprocess.so|19fc0883d76a75912013e96131ad1ef9f0b78462|f2a0acbc8a24d5ce241533a23858fec53d5cc3df
+vendor/lib64/librhytheyecare.so|19b264763916d05be306d8fb0ad64d4d134023cb|c06207e1ada4b56558b9ee325d07a1010182d0c0
 vendor/lib64/libdisplayfeatureservice.so|79c068783ad8f5b7ce1e327202bad9818ecb2695
 vendor/lib/vendor.xiaomi.hardware.displayfeature_aidl-V2-ndk.so|72d9be222e017035de6de3720b06608a191f47e7
 vendor/lib64/vendor.xiaomi.hardware.displayfeature_aidl-V2-ndk.so|620909de15dbd1822a46907d9e1638bd4bc06fee
@@ -1826,7 +1826,7 @@ vendor/lib64/libmisound.so|a2a36dc56b559c32135128c1cbdf03bd50c01ad3
 #y vendor/lib64/libmmagent.so
 #y vendor/lib64/libmmlpqImpl.so
 vendor/lib64/libmmprofile.so|dd5b8d031701475bdfbb143285ca85c3eaea1e24
-vendor/lib64/libmnl.so|566b94b5ac00359069190e5cc84cf295622f4def
+vendor/lib64/libmnl.so:vendor/lib64/libmnl_vendor.so;FIX_SONAME|566b94b5ac00359069190e5cc84cf295622f4def|8de54dbc75197b4bb9ee896d9f3f2731d9803286
 vendor/lib64/libmp4enc_sa.ca7.so|60d590d0826f9635bc3cf9fde79221616b75f953
 vendor/lib64/libmsbc_mtk.so|e94f9a7b1f35edec8e29b108cc2db407834fca4c
 vendor/lib64/libmsnr.so|92c0b0efccf5fd8223c51db5d92946eccf9d39f8
@@ -1896,7 +1896,7 @@ vendor/lib64/libmtkcam_synchelper.so|b61eeb517d3e173c8e76b72fa76eca44e79eff1f
 vendor/lib64/libmtkgpuserv.so|1a264784e53fa3dd16e3f1af14ed1a4b5daedcda
 vendor/lib64/libmtkgpuservsdk_vendor.so|005ec8c39ac5de71404d9e50b3a8f71d010bb1f1
 vendor/lib64/libmtklimiter_vendor.so|9958f52df47cbc90b1992626c0f64be0baa953fe
-vendor/lib64/libmtkmipc-ril.so|e2ea40d55c3b5eb6655486e19f00d3e725af0646
+vendor/lib64/libmtkmipc-ril.so|6ad283613430e6a8aabdeca9ac40811e369ef8b1
 vendor/lib64/libmtknetcap.so|b3430513294a201f0d707f85186c4eeae3a299a1
 vendor/lib64/libmtknetutils.so|fb53868c1aaf526169b295d5d14831b2b79b19be
 vendor/lib64/libmtkperf_client_vendor.so|77c0b8e1c96562717367582081905b29a14a82d4
@@ -1979,7 +1979,7 @@ vendor/lib64/vendor.mediatek.hardware.clientapi-V1-ndk.so|d200fdfc0f0b0a47f84375
 vendor/lib64/vendor.mediatek.hardware.dmc-V1-ndk.so|c17458ecf0bdec571616c3ba3a871cc7854a449f
 vendor/lib64/vendor.mediatek.hardware.gpuserv-V2-ndk.so|f9078ab2a08b39bfbf7647380e049107cf23fe4f
 vendor/lib64/vendor.mediatek.hardware.lbs-V1-ndk.so|4a8ce57bad482cdb1f3f00957a77ff4185c25fa1
-vendor/lib64/vendor.mediatek.hardware.lbs@1.0.so|43a6cb7b84f4c27a7fc80cd6e67efa4495d1f839
+#vendor/lib64/vendor.mediatek.hardware.lbs@1.0.so;MODULE_SUFFIX=_vendor|43a6cb7b84f4c27a7fc80cd6e67efa4495d1f839
 vendor/lib64/vendor.mediatek.hardware.log-V1-ndk.so|36cf14af197e2d5a6c8ae0a4ed7aade81004a0c0
 vendor/lib64/vendor.mediatek.hardware.mbrain-V6-ndk.so|ca179cef88a7fe1fee2bb9ed73161414cd3f2346
 vendor/lib64/vendor.mediatek.hardware.mbrainj-V1-ndk.so|37bfde469c82469809360b7fb9146b5c2d6f78f1
@@ -1989,7 +1989,7 @@ vendor/lib64/vendor.mediatek.hardware.mmagent@1.0.so|88dea042478958688b37585f02b
 vendor/lib64/vendor.mediatek.hardware.mmagent@1.1.so|7d2b0cae888ad061cb3f6a1676af56908a95dfce
 vendor/lib64/vendor.mediatek.hardware.mmlpq-V3-ndk.so|dedfe48c5816e6fe283fc0cdb7dcb0cca90f9733
 vendor/lib64/vendor.mediatek.hardware.netdagent-V1-ndk.so|5f77e3770ee70706dacb5ccb5d27e283af2d6eca
-vendor/lib64/vendor.mediatek.hardware.netdagent@1.0.so|52ae310a85ed1e4d51ac9a066f7ff115e0870a00
+#vendor/lib64/vendor.mediatek.hardware.netdagent@1.0.so;MODULE_SUFFIX=_vendor|52ae310a85ed1e4d51ac9a066f7ff115e0870a00
 vendor/lib64/vendor.mediatek.hardware.nps.nos.fastswitch-V1-ndk.so|6ad1aa61856886294269436c704be3d374c41580
 vendor/lib64/vendor.mediatek.hardware.nvram-V1-ndk.so|f19f25ccf70318d38ee1c61d4a7e1ae3cba1ac4c
 vendor/lib64/vendor.mediatek.hardware.nvram@1.0.so|1bee96f5c5ceab9cc64ee3e9b032ed71ae2fce16
