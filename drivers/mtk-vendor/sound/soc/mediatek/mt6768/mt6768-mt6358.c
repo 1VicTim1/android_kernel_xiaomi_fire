@@ -353,6 +353,10 @@ static int mt6768_mt6358_mtkaif_calibration(struct snd_soc_pcm_runtime *rtd)
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_SND_SOC_AW87XXX)
+extern int aw87xxx_add_codec_controls(void *codec);
+#endif
+
 static int mt6768_mt6358_init(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_soc_component *component =
@@ -371,6 +375,13 @@ static int mt6768_mt6358_init(struct snd_soc_pcm_runtime *rtd)
 	if (afe_priv->mtkaif_protocol == MTKAIF_PROTOCOL_2_CLK_P2)
 		mt6768_mt6358_mtkaif_calibration(rtd);
 
+#if IS_ENABLED(CONFIG_SND_SOC_AW87XXX)
+	/* Android selects Off/Music through aw87xxx_profile_switch_0. */
+	int ret = aw87xxx_add_codec_controls(codec_component);
+
+	if (ret)
+		return dev_err_probe(rtd->dev, ret, "AW87xxx mixer registration\n");
+#endif
 	/* disable ext amp connection */
 	snd_soc_dapm_disable_pin(dapm, EXT_SPK_AMP_W_NAME);
 

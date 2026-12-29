@@ -858,6 +858,7 @@ static int aw87xxx_public_kcontrol_create(struct aw87xxx *aw87xxx,
  ****************************************************************************/
 int aw87xxx_add_codec_controls(void *codec)
 {
+	guard(mutex)(&g_aw87xxx_mutex_lock);
 	struct list_head *pos = NULL;
 	struct aw87xxx *aw87xxx = NULL;
 	int ret = -1;
