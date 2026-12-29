@@ -57,6 +57,7 @@ struct fts_esdcheck_st {
     u8      intr                : 1;    /* 1- Interrupt trigger */
     u8      unused              : 4;
     u8      intr_cnt;
+    bool    drain_pending;
     u8      flow_work_hold_cnt;         /* Flow Work Cnt(reg0x91) keep a same value for x times. >=5 times is ESD, need reset */
     u8      flow_work_cnt_last;         /* Save Flow Work Cnt(reg0x91) value */
     u32     hardware_reset_cnt;
@@ -218,23 +219,6 @@ static int esdcheck_algorithm(struct fts_ts_data *ts_data)
         return 0;
     }
 
-    /*
-     * fire: the IRQ is edge triggered. If reading a report fails (SPI CRC
-     * errors are common, more so at 48/36 Hz), the IC keeps INT low until
-     * the report is read and no new edge ever comes: touch is dead until
-     * the next panel power cycle. Wake the registered IRQ thread without
-     * waiting here: FW recovery in that thread can synchronously cancel
-     * this ESD work. The thread owns the report buffer.
-     */
-    if (!READ_ONCE(ts_data->suspended) && !READ_ONCE(ts_data->fw_loading) &&
-        !READ_ONCE(ts_data->irq_disabled) && !fts_esdcheck_data.suspend &&
-        gpio_is_valid(ts_data->pdata->irq_gpio) &&
-        !gpio_get_value(ts_data->pdata->irq_gpio)) {
-        FTS_ERROR("fire-touch: INT low, waking IRQ thread");
-        irq_wake_thread(ts_data->irq, ts_data);
-        return 0;
-    }
-
     /* 2. check power state, if suspend, no need check esd */
     if (fts_esdcheck_data.suspend == 1) {
         FTS_DEBUG("In suspend, not check esd");
@@ -248,6 +232,26 @@ static int esdcheck_algorithm(struct fts_ts_data *ts_data)
     /* 3. check fts_esdcheck_data.proc_debug state, if 1-proc busy, no need check esd*/
     if (fts_esdcheck_data.proc_debug == 1) {
         FTS_INFO("In apk/adb command mode, not check esd");
+        return 0;
+    }
+
+    if (READ_ONCE(ts_data->suspended) || READ_ONCE(ts_data->fw_loading) ||
+        READ_ONCE(ts_data->irq_disabled))
+        return 0;
+
+    /*
+     * A failed report can leave the falling-edge INT asserted. Give the
+     * IRQ thread one check interval to drain it. If INT stays low, run
+     * the health checks before waking the thread again. Otherwise a
+     * wedged chip bypasses both chip ID and flow checks indefinitely.
+     */
+    if (!gpio_is_valid(ts_data->pdata->irq_gpio) ||
+        gpio_get_value(ts_data->pdata->irq_gpio)) {
+        fts_esdcheck_data.drain_pending = false;
+    } else if (!fts_esdcheck_data.drain_pending) {
+        fts_esdcheck_data.drain_pending = true;
+        dev_info_ratelimited(ts_data->dev, "fire-touch: INT low, waking IRQ thread\n");
+        irq_wake_thread(ts_data->irq, ts_data);
         return 0;
     }
 
@@ -275,7 +279,12 @@ static int esdcheck_algorithm(struct fts_ts_data *ts_data)
                   fts_esdcheck_data.nack_cnt,
                   fts_esdcheck_data.dataerror_cnt,
                   fts_esdcheck_data.hardware_reset_cnt);
+        fts_esdcheck_data.drain_pending = false;
+        dev_warn_ratelimited(ts_data->dev, "fire-touch: ESD reset\n");
         fts_esdcheck_tp_reset(ts_data);
+    } else if (fts_esdcheck_data.drain_pending &&
+               !gpio_get_value(ts_data->pdata->irq_gpio)) {
+        irq_wake_thread(ts_data->irq, ts_data);
     }
 
     return 0;
@@ -354,6 +363,7 @@ void fts_esdcheck_suspend(struct fts_ts_data *ts_data)
         FTS_FUNC_ENTER();
         fts_esdcheck_switch(ts_data, DISABLE);
         fts_esdcheck_data.suspend = 1;
+        fts_esdcheck_data.drain_pending = false;
         fts_esdcheck_data.intr = 0;
         fts_esdcheck_data.intr_cnt = 0;
         FTS_FUNC_EXIT();
