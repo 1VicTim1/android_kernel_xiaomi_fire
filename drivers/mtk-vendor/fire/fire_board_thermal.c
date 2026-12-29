@@ -164,4 +164,5 @@ static struct platform_driver fire_ntc_driver = {
 module_platform_driver(fire_ntc_driver);
 
 MODULE_DESCRIPTION("Xiaomi fire board NTC thermal zones");
+MODULE_DEVICE_TABLE(of, fire_ntc_match);
 MODULE_LICENSE("GPL");

@@ -231,3 +231,6 @@ static struct i2c_driver fire_chg_driver = {
 	},
 };
 builtin_i2c_driver(fire_chg_driver);
+MODULE_DEVICE_TABLE(of, fire_chg_of_match);
+MODULE_LICENSE("GPL");
+EXPORT_SYMBOL_GPL(fire_charger_get);

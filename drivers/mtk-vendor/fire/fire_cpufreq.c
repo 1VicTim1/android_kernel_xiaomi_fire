@@ -448,3 +448,5 @@ static struct platform_driver fire_cpufreq_pdrv = {
 	},
 };
 builtin_platform_driver(fire_cpufreq_pdrv);
+MODULE_DEVICE_TABLE(of, fire_cpufreq_of_match);
+MODULE_LICENSE("GPL");

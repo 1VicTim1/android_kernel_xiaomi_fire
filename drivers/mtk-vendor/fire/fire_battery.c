@@ -54,6 +54,7 @@ struct fire_battery {
 	int vbat_mv, vcdt_mv;
 	int ma;			/* gauge current, + while charging */
 	bool have_gauge;
+	bool usb_online;
 	int charge;		/* 0.1 mAh left */
 	int car_ref, charge_ref;	/* counter and charge at the anchor */
 	int empty_cnt;
@@ -173,17 +174,6 @@ static int fire_battery_capacity(struct fire_battery *fb)
 	return clamp(DIV_ROUND_CLOSEST(fb->charge * 100, FIRE_BAT_Q), 1, 100);
 }
 
-static void fire_battery_work(struct work_struct *work)
-{
-	struct fire_battery *fb = container_of(to_delayed_work(work),
-					       struct fire_battery, work);
-
-	fire_battery_update(fb);
-	power_supply_changed(fb->bat);
-	power_supply_changed(fb->usb);
-	schedule_delayed_work(&fb->work, FIRE_BAT_POLL);
-}
-
 static bool fire_usb_online(struct fire_battery *fb)
 {
 	struct fire_charger_state st;
@@ -191,6 +181,23 @@ static bool fire_usb_online(struct fire_battery *fb)
 	if (!fire_charger_get(&st))
 		return st.online;
 	return fb->vcdt_mv > FIRE_VCDT_ONLINE_MV;
+}
+
+static void fire_battery_work(struct work_struct *work)
+{
+	struct fire_battery *fb = container_of(to_delayed_work(work),
+					       struct fire_battery, work);
+	bool online;
+
+	fire_battery_update(fb);
+	power_supply_changed(fb->bat);
+	/* ONLINE is the only USB property. Avoid identical uevents every poll. */
+	online = fire_usb_online(fb);
+	if (online != fb->usb_online) {
+		fb->usb_online = online;
+		power_supply_changed(fb->usb);
+	}
+	schedule_delayed_work(&fb->work, FIRE_BAT_POLL);
 }
 
 static int fire_bat_status(struct fire_battery *fb)
@@ -339,6 +346,7 @@ static int fire_battery_probe(struct platform_device *pdev)
 	if (IS_ERR(fb->usb))
 		return PTR_ERR(fb->usb);
 
+	fb->usb_online = fire_usb_online(fb);
 	INIT_DELAYED_WORK(&fb->work, fire_battery_work);
 	schedule_delayed_work(&fb->work, FIRE_BAT_POLL);
 	return 0;
@@ -369,3 +377,4 @@ static int __init fire_battery_init(void)
 	return 0;
 }
 late_initcall(fire_battery_init);
+MODULE_LICENSE("GPL");

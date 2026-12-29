@@ -7,6 +7,7 @@
  * driver does (RG_FGADC_*, R_FG 5 mOhm, CAR_TUNE 1.00).
  */
 
+#include <linux/module.h>
 #include <linux/bitfield.h>
 #include <linux/delay.h>
 #include <linux/mfd/mt6397/core.h>
@@ -208,3 +209,7 @@ void fire_gauge_soc_save(int soc)
 out:
 	mutex_unlock(&fire_gauge_lock);
 }
+MODULE_LICENSE("GPL");
+EXPORT_SYMBOL_GPL(fire_gauge_read);
+EXPORT_SYMBOL_GPL(fire_gauge_soc_load);
+EXPORT_SYMBOL_GPL(fire_gauge_soc_save);

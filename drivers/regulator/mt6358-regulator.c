@@ -477,7 +477,8 @@ static const struct regulator_ops mt6358_volt_range_ops = {
 
 static const struct regulator_ops mt6358_volt_table_ops = {
 	.list_voltage = regulator_list_voltage_pickable_linear_range,
-	.map_voltage = regulator_map_voltage_pickable_linear_range,
+	/* All 13 pickable tables are ordered, including shared endpoints. */
+	.map_voltage = regulator_map_voltage_ascend,
 	.set_voltage_sel = regulator_set_voltage_sel_pickable_regmap,
 	.get_voltage_sel = regulator_get_voltage_sel_pickable_regmap,
 	.set_voltage_time_sel = regulator_set_voltage_time_sel,

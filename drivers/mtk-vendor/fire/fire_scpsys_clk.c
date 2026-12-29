@@ -332,3 +332,4 @@ static struct platform_driver fire_scpsys_clk_driver = {
 	},
 };
 builtin_platform_driver(fire_scpsys_clk_driver);
+MODULE_LICENSE("GPL");

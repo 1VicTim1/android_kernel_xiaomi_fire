@@ -6,6 +6,7 @@
  */
 
 #include <linux/delay.h>
+#include <linux/module.h>
 #include <linux/mfd/syscon.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -740,3 +741,5 @@ static int __init clk_mt6768_init(void)
 }
 
 arch_initcall(clk_mt6768_init);
+
+MODULE_LICENSE("GPL");

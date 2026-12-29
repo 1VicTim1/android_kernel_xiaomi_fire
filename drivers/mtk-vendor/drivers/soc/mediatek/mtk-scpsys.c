@@ -17,11 +17,10 @@
 #include <linux/slab.h>
 #include <linux/pm_runtime.h>
 #include <linux/arm-smccc.h>
-#include <linux/soc/mediatek/mtk_sip_svc.h> /* for SMC ID table */
+#include "../../../include/linux/soc/mediatek/mtk_sip_svc.h"
 
 #include "scpsys.h"
 #include "mtk-scpsys.h"
-#include "clkchk.h"
 
 #include <dt-bindings/power/mt2701-power.h>
 #include <dt-bindings/power/mt2712-power.h>
@@ -29,7 +28,7 @@
 #include <dt-bindings/power/mt7622-power.h>
 #include <dt-bindings/power/mt7623a-power.h>
 #include <dt-bindings/power/mt8173-power.h>
-#include <dt-bindings/power/mt8192-power.h>
+#include "../../../include/dt-bindings/power/mt8192-power.h"
 
 #define MTK_POLL_DELAY_US		10
 #define MTK_POLL_TIMEOUT		USEC_PER_SEC
@@ -1964,7 +1963,7 @@ int mtk_register_power_domains(struct platform_device *pdev,
 			ret = genpd->power_on(genpd);
 			on = !WARN_ON(ret < 0);
 			if (ret)
-				clkchk_external_dump();
+				dev_err(scp->dev, "failed to enable %s: %d\n", genpd->name, ret);
 		}
 
 		pm_genpd_init(genpd, NULL, !on);
