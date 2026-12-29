@@ -37,7 +37,7 @@ cp -p --parents -t "$dest" drivers/dma-buf/heaps/system_heap.c drivers/mtk-vendo
 
 drm=drivers/mtk-vendor/drivers/gpu/drm
 cp -p --parents -t "$dest" "$drm"/mediatek/mediatek_v2/mtk_panel_ext.{c,h} \
-    "$drm"/panel/panel-fire-m19a.c \
+    "$drm"/panel/{panel-fire-m19a.c,fire-ktd3136.h} \
     drivers/mtk-vendor/include/{uapi/drm/mediatek_drm.h,linux/soc/mediatek/mtk-cmdq-ext.h,linux/mailbox/mtk-cmdq-mailbox-ext.h}
 
 gpu=drivers/mtk-vendor/drivers/gpu/mediatek

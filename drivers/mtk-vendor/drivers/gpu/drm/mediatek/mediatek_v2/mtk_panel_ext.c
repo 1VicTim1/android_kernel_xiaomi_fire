@@ -91,7 +91,11 @@ EXPORT_SYMBOL(mtk_panel_tch_rst);
 
 int mtk_panel_detach(struct mtk_panel_ctx *ctx)
 {
+	mutex_lock(&panel_ext_lock);
+	if (panel_rst_ctx.panel == ctx->panel)
+		panel_rst_ctx.panel = NULL;
 	ctx->panel = NULL;
+	mutex_unlock(&panel_ext_lock);
 
 	return 0;
 }

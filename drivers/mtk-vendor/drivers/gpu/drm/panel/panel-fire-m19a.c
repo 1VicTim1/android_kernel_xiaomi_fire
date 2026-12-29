@@ -25,6 +25,7 @@
 #include <drm/drm_panel.h>
 
 #include "../mediatek/mediatek_v2/mtk_panel_ext.h"
+#include "fire-ktd3136.h"
 
 #define FRAME_WIDTH		1080
 #define FRAME_HEIGHT		2460
@@ -60,8 +61,8 @@ struct lcm {
 	/* backlight driver (KTD3136/LM3697), set up by LK; no kernel driver */
 	struct i2c_client *ktd;
 	u8 ktd_mode, ktd_lsb, ktd_msb;
-	bool ktd_off, bl_probed, bl_is_lm3697;
-	/* brightness from mediatek_v2 (11 bit), applied to the LM3697 */
+	bool ktd_off, bl_is_lm3697, led_registered;
+	/* brightness from mediatek_v2 (11 bit), applied over I2C */
 	struct work_struct bl_work;
 	struct mutex bl_lock;
 	unsigned int bl_level;
@@ -471,11 +472,11 @@ static void fire_bl_find(struct lcm *ctx)
 
 		of_node_put(np);
 		if (!c) {
-			pr_err("fire-panel: %s: no i2c client\n", compats[i]);
+			dev_dbg(ctx->dev, "%s: no i2c client\n", compats[i]);
 			continue;
 		}
 		v = i2c_smbus_read_byte_data(c, 0);
-		pr_err("fire-panel: %s at %d-%04x: reg0 %d\n", compats[i],
+		dev_dbg(ctx->dev, "%s at %d-%04x: reg0 %d\n", compats[i],
 		       c->adapter->nr, c->addr, v);
 		if (v >= 0) {
 			ctx->ktd = c;
@@ -488,45 +489,58 @@ static void fire_bl_find(struct lcm *ctx)
 
 static void fire_ktd_off(struct lcm *ctx)
 {
-	if (!ctx->ktd && !ctx->bl_probed) {
-		ctx->bl_probed = true;
+	int mode;
+
+	if (!ctx->ktd)
 		fire_bl_find(ctx);
-	}
 	if (!ctx->ktd || ctx->ktd_off)
 		return;
 
+	/* Never restore an I2C error truncated to an 8-bit mode/current. */
+	mode = i2c_smbus_read_byte_data(ctx->ktd, ctx->bl_is_lm3697 ?
+				       LM3697_CTRL_ENABLE : KTD_REG_MODE);
+	if (mode < 0)
+		return;
+	ctx->ktd_mode = mode;
 	if (ctx->bl_is_lm3697) {
-		ctx->ktd_mode = i2c_smbus_read_byte_data(ctx->ktd,
-							 LM3697_CTRL_ENABLE);
 		if (i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_ENABLE, 0) < 0)
 			return;
 	} else {
-		ctx->ktd_mode = i2c_smbus_read_byte_data(ctx->ktd, KTD_REG_MODE);
-		ctx->ktd_lsb = i2c_smbus_read_byte_data(ctx->ktd, KTD_REG_LSB);
-		ctx->ktd_msb = i2c_smbus_read_byte_data(ctx->ktd, KTD_REG_MSB);
-		if (i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_LSB, 0) < 0)
+		int lsb = i2c_smbus_read_byte_data(ctx->ktd, KTD_REG_LSB);
+		int msb = i2c_smbus_read_byte_data(ctx->ktd, KTD_REG_MSB);
+
+		if (lsb < 0 || msb < 0)
 			return;
+		ctx->ktd_lsb = lsb;
+		ctx->ktd_msb = msb;
+		if (i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MODE, 0) < 0)
+			return;
+		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_LSB, lsb & ~7);
 		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MSB, 0);
-		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MODE, 0x00);
 	}
 	ctx->ktd_off = true;
-	pr_err("fire-panel: backlight off (%#x %#x %#x)\n",
-	       ctx->ktd_mode, ctx->ktd_msb, ctx->ktd_lsb);
 }
 
-static void fire_ktd_on(struct lcm *ctx)
+static int fire_ktd_on(struct lcm *ctx)
 {
+	int ret;
+
 	if (!ctx->ktd || !ctx->ktd_off)
-		return;
-	if (ctx->bl_is_lm3697) {
-		i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_ENABLE,
-					  ctx->ktd_mode);
-	} else {
-		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MODE, ctx->ktd_mode);
-		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MSB, ctx->ktd_msb);
-		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_LSB, ctx->ktd_lsb);
+		return 0;
+	if (!ctx->bl_is_lm3697) {
+		ret = i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_LSB, ctx->ktd_lsb);
+		if (ret < 0)
+			return ret;
+		ret = i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MSB, ctx->ktd_msb);
+		if (ret < 0)
+			return ret;
 	}
+	ret = i2c_smbus_write_byte_data(ctx->ktd, ctx->bl_is_lm3697 ?
+					LM3697_CTRL_ENABLE : KTD_REG_MODE, ctx->ktd_mode);
+	if (ret < 0)
+		return ret;
 	ctx->ktd_off = false;
+	return 0;
 }
 
 /*
@@ -538,7 +552,7 @@ static void fire_ktd_on(struct lcm *ctx)
 #define LM3697_CTRL_B_BRT_LSB	0x22
 #define LM3697_CTRL_B_BRT_MSB	0x23
 
-static struct lcm *fire_lcm;
+static struct lcm __rcu *fire_lcm;
 
 static void fire_bl_work(struct work_struct *work)
 {
@@ -546,35 +560,31 @@ static void fire_bl_work(struct work_struct *work)
 	unsigned int level;
 
 	mutex_lock(&ctx->bl_lock);
-	if (!ctx->ktd && !ctx->bl_probed) {
-		ctx->bl_probed = true;
+	if (!ctx->ktd)
 		fire_bl_find(ctx);
-	}
 	level = min(READ_ONCE(ctx->bl_level), 2047U);
-	/* 0 comes with display recovery and power down, handled above */
-	if (ctx->ktd && ctx->bl_is_lm3697 && !ctx->ktd_off && level) {
-		static bool dumped;
-		int r1, r2;
+	if (!ctx->ktd || ctx->ktd_off)
+		goto out;
 
-		if (!dumped) {
-			u8 regs[0x15];
-			unsigned int i;
-
-			for (i = 0; i < sizeof(regs); i++)
-				regs[i] = i2c_smbus_read_byte_data(ctx->ktd, 0x10 + i);
-			pr_debug("fire-panel: lm3697 0x10..0x24: %*ph\n",
-			       (int)sizeof(regs), regs);
-			dumped = true;
-		}
-		r1 = i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_B_BRT_LSB,
-					       level & 0x7);
-		r2 = i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_B_BRT_MSB,
-					       level >> 3);
-		pr_debug("fire-panel: brightness %u (%d %d)\n", level, r1, r2);
+	if (ctx->bl_is_lm3697) {
+		if (i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_B_BRT_LSB,
+					      level & 7) < 0 ||
+		    i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_B_BRT_MSB,
+					      level >> 3) < 0)
+			dev_warn_ratelimited(ctx->dev, "LM3697 brightness update failed\n");
 	} else {
-		pr_debug("fire-panel: brightness %u not set (chip %d lm %d off %d)\n",
-		       level, !!ctx->ktd, ctx->bl_is_lm3697, ctx->ktd_off);
+		int lsb = i2c_smbus_read_byte_data(ctx->ktd, KTD_REG_LSB);
+		u16 ratio = ktd_ratio[level];
+
+		if (ctx->desc->id == FIRE_TM_0A && level < ARRAY_SIZE(ktd_tm_low))
+			ratio = ktd_tm_low[level];
+		if (lsb < 0 ||
+		    i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_LSB,
+					      (lsb & ~7) | (ratio & 7)) < 0 ||
+		    i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MSB, ratio >> 3) < 0)
+			dev_warn_ratelimited(ctx->dev, "KTD3136 brightness update failed\n");
 	}
+out:
 	mutex_unlock(&ctx->bl_lock);
 }
 
@@ -629,10 +639,22 @@ static void fire_bl_led_register(struct lcm *ctx)
 	ctx->bl_led.max_brightness = 255;
 	ctx->bl_led.brightness = 255;
 	ctx->bl_led.brightness_set_blocking = fire_bl_led_set;
-	ret = devm_led_classdev_register(&pdev->dev, &ctx->bl_led);
+	ret = led_classdev_register(&pdev->dev, &ctx->bl_led);
+	ctx->led_registered = !ret;
 	if (ret)
 		dev_warn(ctx->dev, "fire-panel: lcd-backlight: %d\n", ret);
 	put_device(&pdev->dev);
+}
+
+static void fire_bl_release(void *data)
+{
+	struct lcm *ctx = data;
+
+	if (ctx->led_registered)
+		led_classdev_unregister(&ctx->bl_led);
+	cancel_work_sync(&ctx->bl_work);
+	if (ctx->ktd)
+		put_device(&ctx->ktd->dev);
 }
 
 /* exported by the FT8720/FT8725 touch driver; weak when it is not built */
@@ -732,9 +754,14 @@ static int lcm_prepare(struct drm_panel *panel)
 		return ret;
 	}
 	mutex_lock(&ctx->bl_lock);
-	fire_ktd_on(ctx);
+	ret = fire_ktd_on(ctx);
 	mutex_unlock(&ctx->bl_lock);
-	if (ctx->bl_level)
+	if (ret < 0) {
+		ctx->prepared = true;
+		lcm_unprepare(panel);
+		return ret;
+	}
+	if (READ_ONCE(ctx->bl_level))
 		schedule_work(&ctx->bl_work);
 
 	ctx->prepared = true;
@@ -915,14 +942,18 @@ static const struct fire_panel_desc csot_0d = {
 static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 				 void *handle, unsigned int level)
 {
-	struct lcm *ctx = READ_ONCE(fire_lcm);
+	struct lcm *ctx;
 	char bl_tb[3] = { 0x51 };
 
 	if (!cb)
 		return -EINVAL;
 
-	if (!ctx)
+	rcu_read_lock();
+	ctx = rcu_dereference(fire_lcm);
+	if (!ctx) {
+		rcu_read_unlock();
 		return -ENODEV;
+	}
 
 	level = min(level, 2047U);
 	if (ctx->desc->id == FIRE_TM_0A) {
@@ -932,10 +963,13 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 		bl_tb[1] = level >> 3;
 		bl_tb[2] = level & 7;
 	}
+	/* DRM sends a transient zero during recovery. Keep the saved level. */
+	if (level) {
+		WRITE_ONCE(ctx->bl_level, level);
+		schedule_work(&ctx->bl_work);
+	}
+	rcu_read_unlock();
 	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
-	pr_debug("fire-panel: drm backlight %u\n", level);
-	WRITE_ONCE(ctx->bl_level, level);
-	schedule_work(&ctx->bl_work);
 	return 0;
 }
 
@@ -1041,7 +1075,6 @@ static bool lcm_is_connected(struct device *dev)
 static int lcm_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
-	struct device_node *backlight;
 	struct lcm *ctx;
 	int ret;
 
@@ -1059,33 +1092,17 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 
 	mipi_dsi_set_drvdata(dsi, ctx);
 	ctx->dev = dev;
-	fire_lcm = ctx;
-	fire_bl_led_register(ctx);
-	{
-		struct backlight_properties props = {
-			.type = BACKLIGHT_RAW,
-			.max_brightness = 2047,
-			.brightness = 1024,
-		};
-		struct backlight_device *bl;
-
-		bl = devm_backlight_device_register(dev, "panel0-backlight",
-						    dev, ctx, &fire_bl_ops,
-						    &props);
-		if (IS_ERR(bl))
-			dev_warn(dev, "no panel0-backlight: %ld\n", PTR_ERR(bl));
-	}
 	dsi->lanes = 4;
 	dsi->format = MIPI_DSI_FMT_RGB888;
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE;
 
-	backlight = of_parse_phandle(dev->of_node, "backlight", 0);
-	if (backlight) {
-		ctx->backlight = of_find_backlight_by_node(backlight);
-		of_node_put(backlight);
-		if (!ctx->backlight)
-			return -EPROBE_DEFER;
-	}
+	ctx->backlight = devm_of_find_backlight(dev);
+	if (IS_ERR(ctx->backlight))
+		return PTR_ERR(ctx->backlight);
+
+	ret = devm_add_action_or_reset(dev, fire_bl_release, ctx);
+	if (ret)
+		return ret;
 
 	/* LK leaves the panel running: keep the lines high. */
 	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
@@ -1114,7 +1131,6 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 		return ret;
 	}
 
-	mtk_panel_tch_handle_reg(&ctx->panel);
 	ret = mtk_panel_ext_create(dev, &ctx->desc->params[0], &ext_funcs, &ctx->panel);
 	if (ret < 0) {
 		mipi_dsi_detach(dsi);
@@ -1122,7 +1138,24 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 		return ret;
 	}
 
-	dev_info(dev, "panel probed\n");
+	mtk_panel_tch_handle_reg(&ctx->panel);
+	rcu_assign_pointer(fire_lcm, ctx);
+	fire_bl_led_register(ctx);
+	{
+		struct backlight_properties props = {
+			.type = BACKLIGHT_RAW,
+			.max_brightness = 2047,
+			.brightness = 1024,
+		};
+		struct backlight_device *bl;
+
+		bl = devm_backlight_device_register(dev, "panel0-backlight",
+						    dev, ctx, &fire_bl_ops,
+						    &props);
+		if (IS_ERR(bl))
+			dev_warn(dev, "no panel0-backlight: %ld\n", PTR_ERR(bl));
+	}
+	dev_info(dev, "M19A panel index %u probed\n", ctx->desc->id);
 	return 0;
 }
 
@@ -1131,6 +1164,8 @@ static void lcm_remove(struct mipi_dsi_device *dsi)
 	struct lcm *ctx = mipi_dsi_get_drvdata(dsi);
 	struct mtk_panel_ctx *ext_ctx = find_panel_ctx(&ctx->panel);
 
+	RCU_INIT_POINTER(fire_lcm, NULL);
+	synchronize_rcu();
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
 	mtk_panel_detach(ext_ctx);
@@ -1156,5 +1191,6 @@ static struct mipi_dsi_driver lcm_driver = {
 };
 module_mipi_dsi_driver(lcm_driver);
 
+MODULE_SOFTDEP("pre: fts_8720");
 MODULE_DESCRIPTION("Xiaomi fire M19A Tianma 0a and CSOT 0b/0c/0d DSC panels");
 MODULE_LICENSE("GPL");
