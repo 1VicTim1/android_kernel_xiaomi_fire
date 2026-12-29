@@ -13,7 +13,11 @@ parser.add_argument("dist", type=Path, help="directory with the external .ko fil
 parser.add_argument("--raw", type=Path, help="use a release abi_symbollist.raw instead")
 parser.add_argument("--objects", action="store_true",
                     help="check linked .o files from modules.order before modpost")
+parser.add_argument("--abi", type=Path,
+                    help="verify imported CRCs against Google abi.stg using kmod")
 args = parser.parse_args()
+if args.abi and args.objects:
+    parser.error("CRC checks require final .ko files")
 if args.raw:
     allowed = set(args.raw.read_text().split())
 else:
@@ -73,4 +77,28 @@ for path, names in imports.items():
         print(path.name, *sorted(diff))
         missing.update(diff)
 print(f"{len(modules)} modules, {len(allowed)} KMI names, {len(missing)} outside KMI")
-sys.exit(bool(missing))
+if missing:
+    sys.exit(1)
+if args.abi:
+    reference = {}
+    for block in re.findall(r"^elf_symbol \{\n(.*?)^\}", args.abi.read_text(), re.M | re.S):
+        name = re.search(r'^  name: "([^"]+)"$', block, re.M)
+        crc = re.search(r"^  crc: (0x[0-9a-fA-F]+)$", block, re.M)
+        if name and crc:
+            reference[name[1]] = int(crc[1], 16)
+    if "module_layout" not in reference:
+        sys.exit("Missing module_layout CRC in reference ABI")
+    checked = set()
+    mismatches = set()
+    for path, names in imports.items():
+        output = subprocess.check_output(
+            ["modprobe", "--show-modversions", str(path.resolve())], text=True)
+        versions = {name: int(crc, 16) for crc, name in
+                    (line.split() for line in output.splitlines())}
+        for name in sorted((names - exports.keys()) | {"module_layout"}):
+            if name not in reference or versions.get(name) != reference[name]:
+                print(path.name, name, "CRC mismatch or absent")
+                mismatches.add(name)
+            checked.add(name)
+    print(f"{len(checked)} GKI symbol CRCs checked, {len(mismatches)} mismatches")
+    sys.exit(bool(mismatches))
