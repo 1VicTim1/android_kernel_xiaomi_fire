@@ -168,3 +168,20 @@ Use the ROM bootimage target with default cmdline. Do not use the v2
 recovery ZIPs on a v3 image. Look for fire-fts: early RX (leading and
 crc), boot download 0 and boot validation 0. Check touch events after
 cold boot and after repeated idle and display power cycles separately.
+
+## fire-touch-6.12 audio, NFC and connectivity
+
+The device fragment now enables the MT6768 audio stack and PN557 NFC.
+JOBS=4 scripts/build-fire.sh check passed after olddefconfig with LLVM 19.
+It checks the connectivity configuration and builds the SPI, touch, NFC,
+CCMNI, headset detection and audio targets. Kconfig still warns about
+duplicate types for SND_SOC_MEDIATEK and SND_SOC_MTK_BTCVSD.
+No complete boot image or handset test was performed here.
+
+Build with m bootimage from the configured ROM tree. On Android check
+speaker playback, headset detection, NFC tag reading, mobile data with
+Wi-Fi off and repeated Wi-Fi reconnects. After reproducing a failure run
+scripts/fire-hw-report.sh > fire-hw.txt on the host with authorized adb.
+Review the report for personal information before sharing. The script
+has not been exercised on a phone. Mobile data and Wi-Fi remain under
+investigation.

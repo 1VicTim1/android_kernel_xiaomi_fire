@@ -6,7 +6,14 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 out=$(realpath -m "${FIRE_OUT:-$root/../out-fire-6.12}")
 jobs=${JOBS:-$(nproc)}
 case "${1:-image}" in
-    check) targets=(drivers/spi/spi-mt65xx.o drivers/mtk-vendor/drivers/input/touchscreen/focaltech_FT8720/) ;;
+    check) targets=(drivers/spi/spi-mt65xx.o
+                    drivers/mtk-vendor/drivers/input/touchscreen/focaltech_FT8720/
+                    drivers/mtk-vendor/drivers/nfc/pn557/
+                    drivers/mtk-vendor/drivers/misc/mediatek/ccmni/
+                    drivers/mtk-vendor/fire/fire_accdet.o
+                    drivers/mtk-vendor/sound/soc/mediatek/{common,mt6768}/
+                    drivers/mtk-vendor/sound/soc/codecs/{sipa,aw87xxx}/
+                    sound/soc/codecs/mt6358.o) ;;
     image) targets=(Image.lz4) ;;
     *) echo "Usage: $0 [check|image]" >&2; exit 2 ;;
 esac
@@ -116,7 +123,10 @@ bindgen --version
 unset KCONFIG_CONFIG
 bash scripts/kconfig/merge_config.sh -m -O "$out" arch/arm64/configs/gki_defconfig fire_6_12.fragment
 make O="$out" -j"$jobs" olddefconfig
-for option in SPI_MT65XX FIRE_TOUCHSCREEN_FT8720 RUST; do
+for option in SPI_MT65XX FIRE_TOUCHSCREEN_FT8720 RUST FIRE_MTK_SOUND \
+              SND_SOC_MT6768_MT6358 SND_SOC_MT6358 SND_SOC_AW87XXX \
+              SND_SOC_SIA8152S NXP_NFC_PN8XT FIRE_MTK_CCCI MTK_NET_CCMNI \
+              FIRE_MTK_CONN CFG80211; do
     grep -Fx "CONFIG_$option=y" "$out/.config" || {
         echo "Missing CONFIG_$option=y in $out/.config" >&2
         exit 1
