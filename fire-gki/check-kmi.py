@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check imported names against the selected Android arm64 kernel's KMI."""
 import argparse
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 import re
 import subprocess
@@ -10,6 +11,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("common", type=Path, help="Android common source")
 parser.add_argument("dist", type=Path, help="directory with the external .ko files")
 parser.add_argument("--raw", type=Path, help="use a release abi_symbollist.raw instead")
+parser.add_argument("--objects", action="store_true",
+                    help="check linked .o files from modules.order before modpost")
 args = parser.parse_args()
 if args.raw:
     allowed = set(args.raw.read_text().split())
@@ -25,10 +28,18 @@ else:
             if symbol and not symbol.startswith("["):
                 allowed.add(symbol)
 
-modules = sorted(args.dist.rglob("*.ko"))
+if args.objects:
+    order = (args.dist / "modules.order").read_text().splitlines()
+    modules = [args.dist / name for name in order]
+    if any(p.suffix != ".o" or not p.is_file() for p in modules):
+        sys.exit("Expected linked objects listed by Linux 6.12 modules.order")
+    print("Preliminary object check only. No CRC or module load verification.")
+else:
+    modules = sorted(args.dist.rglob("*.ko"))
 if not modules or not allowed:
     sys.exit("Missing modules or empty KMI")
-exports = set()
+exports = {}
+prefix = "__export_symbol_" if args.objects else "__ksymtab_"
 imports = {}
 for path in modules:
     undefined = set()
@@ -39,12 +50,25 @@ for path in modules:
         name, kind = fields[:2]
         if kind == "U":
             undefined.add(name)
-        elif name.startswith("__ksymtab_"):
-            exports.add(name.removeprefix("__ksymtab_"))
+        elif name.startswith(prefix):
+            symbol = name.removeprefix(prefix)
+            owner = exports.setdefault(symbol, path)
+            if owner != path:
+                sys.exit(f"Duplicate export {symbol} in {owner} and {path}")
+    if args.objects:
+        # modpost generates this definition in each module's .mod.c.
+        undefined.discard("__this_module")
     imports[path] = undefined
+deps = {path: {exports[n] for n in names if n in exports}
+        for path, names in imports.items()}
+try:
+    TopologicalSorter(deps).prepare()
+except CycleError as error:
+    sys.exit("Circular dependency: " + " -> ".join(p.name for p in error.args[1]))
+
 missing = set()
 for path, names in imports.items():
-    diff = names - allowed - exports
+    diff = names - allowed - exports.keys()
     if diff:
         print(path.name, *sorted(diff))
         missing.update(diff)
