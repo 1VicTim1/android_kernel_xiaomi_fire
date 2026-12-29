@@ -207,3 +207,24 @@ check mobile data and compare CCMNI counters before and after a download.
 Capture scripts/fire-hw-report.sh separately for each phone. If Android
 adb is unavailable, run it in recovery immediately after the failure with
 pstore mounted and readable. Recovery live device state belongs to recovery.
+
+## HS2 and audio follow-up (device diagnostics on 0a6f1f4b5)
+
+Android on S98029AA1 reached the 240-byte HS1 query and later timed out
+at HS2. The old send result did not cover preparation or a busy SRAM
+channel. Check HS1 length/prepare, runtime size, CCIF packet/result, and
+whether READY follows. Check SIM registration and data separately.
+If preparation or send fails, the existing exception handler can still
+print HS2_FAIL. Use the preceding error to identify the failed stage.
+
+The AW profile control helper had no caller. Check mixer registration
+and Off -> Music -> Off with low-volume playback. Capture any remaining
+Lineout Volume failures. Verify FT8725 across sleep and ten unblank cycles
+on both units. Raw frame dumps and per-retry CRC prints were removed, so
+compare input delivery and final read failures, not old retry line counts.
+
+Built the eccci, aw87xxx, mt6768 and focaltech_FT8720 directories with
+arm64 LLVM 19 against the existing check configuration. Neither a full
+boot image nor a hardware run was performed. NFC variant selection, the
+fingerprint AIDL session crash and transient vibrator trigger conflict
+require separate Android changes.
