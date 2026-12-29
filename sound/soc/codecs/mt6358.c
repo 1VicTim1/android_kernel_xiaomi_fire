@@ -1385,6 +1385,7 @@ static int mtk_hp_spk_disable(struct mt6358_priv *priv)
 	return 0;
 }
 
+#ifdef CONFIG_FIRE_MTK_SOUND
 static int mt_lo_event(struct snd_soc_dapm_widget *w,
 			struct snd_kcontrol *kcontrol,
 			int event)
@@ -1480,6 +1481,7 @@ static int mt_lo_event(struct snd_soc_dapm_widget *w,
 
 	return 0;
 }
+#endif
 
 static int mt_hp_event(struct snd_soc_dapm_widget *w,
 		       struct snd_kcontrol *kcontrol,
@@ -2033,7 +2035,7 @@ static int mt_mic_type_event(struct snd_soc_dapm_widget *w,
 	dev_dbg(priv->dev, "%s(), event 0x%x, mux %u\n",
 		__func__, event, mux);
 
-	if (mux == MIC_TYPE_MUX_IDLE)
+	if (IS_ENABLED(CONFIG_FIRE_MTK_SOUND) && mux == MIC_TYPE_MUX_IDLE)
 		mux = MIC_TYPE_MUX_ACC;
 
 	switch (event) {
@@ -2234,11 +2236,15 @@ static const struct snd_soc_dapm_widget mt6358_dapm_widgets[] = {
 	SND_SOC_DAPM_DAC("DACR", NULL, SND_SOC_NOPM, 0, 0),
 
 	/* LOL */
+#ifdef CONFIG_FIRE_MTK_SOUND
 	SND_SOC_DAPM_MUX_E("LOL Mux", SND_SOC_NOPM, 0, 0,
 			   &lo_in_mux_control,
 			   mt_lo_event,
 			   SND_SOC_DAPM_PRE_PMU |
 			   SND_SOC_DAPM_PRE_PMD),
+#else
+	SND_SOC_DAPM_MUX("LOL Mux", SND_SOC_NOPM, 0, 0, &lo_in_mux_control),
+#endif
 
 	SND_SOC_DAPM_SUPPLY("LO Stability Enh", MT6358_AUDDEC_ANA_CON7,
 			    RG_LOOUTPUTSTBENH_VAUDP15_SFT, 0, NULL, 0),
@@ -2358,8 +2364,10 @@ static const struct snd_soc_dapm_route mt6358_dapm_routes[] = {
 
 	{"AIF Out Mux", NULL, "Mic Type Mux"},
 
+#ifdef CONFIG_FIRE_MTK_SOUND
 	{"Mic Type Mux", "Idle", "ADC L"},
 	{"Mic Type Mux", "Idle", "ADC R"},
+#endif
 	{"Mic Type Mux", "ACC", "ADC L"},
 	{"Mic Type Mux", "ACC", "ADC R"},
 	{"Mic Type Mux", "DCC", "ADC L"},
@@ -2427,7 +2435,11 @@ static const struct snd_soc_dapm_route mt6358_dapm_routes[] = {
 	{"DACR", NULL, "DL Power Supply"},
 
 	/* Lineout Path */
+#ifdef CONFIG_FIRE_MTK_SOUND
 	{"LOL Mux", "Playback", "DACR"},
+#else
+	{"LOL Mux", "Playback", "DACL"},
+#endif
 
 	{"LOL Buffer", NULL, "LOL Mux"},
 	{"LOL Buffer", NULL, "LO Stability Enh"},
@@ -2547,7 +2559,8 @@ static int mt6358_codec_probe(struct snd_soc_component *cmpnt)
 	snd_soc_component_init_regmap(cmpnt, priv->regmap);
 
 	mt6358_codec_init_reg(priv);
-	priv->mux_select[MUX_MIC_TYPE] = MIC_TYPE_MUX_ACC;
+	if (IS_ENABLED(CONFIG_FIRE_MTK_SOUND))
+		priv->mux_select[MUX_MIC_TYPE] = MIC_TYPE_MUX_ACC;
 
 	/* Stock fire DT uses reg-vaud28. Preserve deferred probe errors. */
 	if (IS_ENABLED(CONFIG_FIRE_MTK_SOUND)) {
