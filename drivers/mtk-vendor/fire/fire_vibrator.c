@@ -42,7 +42,6 @@ struct reg_vibr {
 	struct hrtimer vibr_timer;
 	spinlock_t vibr_lock;
 	unsigned int vibr_dur;
-	bool vibr_active;
 	bool vibr_state;
 	bool vibr_oc_state;
 	bool reg_status;
@@ -68,7 +67,7 @@ static int mt_vibra_parse_dt(struct device *dev,
 	if (ret)
 		vibr_conf->max_limit = 0;
 
-	if (!vibr_conf->max_limit &&
+	if (vibr_conf->max_limit &&
 		vibr_conf->max_limit < vibr_conf->min_limit) {
 		pr_notice("Error load dts: get error limitation(min > max)!\n");
 		ret = -EINVAL;
@@ -76,12 +75,9 @@ static int mt_vibra_parse_dt(struct device *dev,
 	}
 
 	vibr_conf->reg = devm_regulator_get(dev, "vib");
-	if (IS_ERR(vibr_conf->reg)) {
-		ret = PTR_ERR(vibr_conf->reg);
-		pr_notice("Error load dts: get regulator return %d\n", ret);
-		vibr_conf->reg = NULL;
-		//return ret;
-	}
+	if (IS_ERR(vibr_conf->reg))
+		return dev_err_probe(dev, PTR_ERR(vibr_conf->reg),
+				     "cannot get vib regulator\n");
 
 	ret = of_property_read_u32(dev->of_node, "max-volt",
 		&vibr_conf->max_volt);
@@ -225,7 +221,7 @@ static ssize_t activate_show(struct device *dev,
 {
 	struct reg_vibr *vibr = dev_get_drvdata(dev->parent);
 
-	return sprintf(buf, "%d\n", vibr->vibr_active);
+	return sprintf(buf, "%d\n", vibr->vibr_state);
 }
 
 static ssize_t activate_store(struct device *dev,
@@ -297,7 +293,7 @@ static ssize_t duration_store(struct device *dev,
 	}
 	vibr = dev_get_drvdata(dev->parent);
 	vibr->vibr_dur = duration;
-	activate = vibr->vibr_active;
+	activate = vibr->vibr_state;
 	pr_debug("set activate duration = %u, %u\n",
 		activate, duration);
 
@@ -358,7 +354,7 @@ static int regulator_oc_event(struct notifier_block *nb,
 	case REGULATOR_EVENT_FAIL:
 		pr_info("get regulator oc event: %lu", event);
 		vibr->vibr_oc_state = true;
-		schedule_work(&vibr->vibr_work);
+		queue_work(vibr->vibr_queue, &vibr->vibr_work);
 		break;
 	default:
 		break;
@@ -366,76 +362,52 @@ static int regulator_oc_event(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
-static int vib_probe(struct platform_device *pdev)
+static void vib_cleanup(void *data)
 {
-	int ret;
-	struct reg_vibr *m_vibr;
+	struct reg_vibr *vibr = data;
 
-	pr_info("probe start +++");
-	m_vibr = devm_kzalloc(&pdev->dev, sizeof(struct reg_vibr), GFP_KERNEL);
-	if (!m_vibr) {
-		ret = -ENOMEM;
-		goto err;
-	}
-	m_vibr->vibr_queue = create_singlethread_workqueue(VIB_DEVICE);
-	if (!m_vibr->vibr_queue) {
-		ret = -ENOMEM;
-		pr_notice("unable to create workqueue!\n");
-		goto err;
-	}
-
-	ret = mt_vibra_parse_dt(&(pdev->dev), &(m_vibr->vibr_conf));
-	if (ret) {
-		pr_notice("failed to parse devicetree(%d)!\n", ret);
-		goto err;
-	}
-
-	INIT_WORK(&m_vibr->vibr_work, update_vibrator);
-	spin_lock_init(&m_vibr->vibr_lock);
-	m_vibr->vibr_shutdown = 0;
-	m_vibr->oc_handle.notifier_call = regulator_oc_event;
-	if (m_vibr->vibr_conf.reg == NULL) {
-		m_vibr->reg_status = 0;
-	} else {
-		if (regulator_is_enabled(m_vibr->vibr_conf.reg))
-			m_vibr->reg_status = 1;
-		else
-			m_vibr->reg_status = 0;
-		/* register oc notification for this regulator */
-		if (devm_regulator_register_notifier(m_vibr->vibr_conf.reg,
-			&m_vibr->oc_handle))
-			pr_info("regulator notifier request failed\n");
-	}
-	hrtimer_init(&(m_vibr->vibr_timer), CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	m_vibr->vibr_timer.function = mtk_vibrator_timer_func;
-	ret = devm_led_classdev_register(&pdev->dev, &led_vibr);
-	if (ret < 0) {
-		pr_info("led class register fail\n");
-		goto err;
-	}
-
-	platform_set_drvdata(pdev, m_vibr);
-	ret = vibr_power_set(m_vibr);
-	if (ret < 0) {
-		pr_info("set voltage for regulator fail\n");
-		goto err;
-	}
-	pr_info("probe success, end ---");
-	return 0;
-
-err:
-	pr_notice("probe failed(%d), end ---!\n", ret);
-	return ret;
-
+	hrtimer_cancel(&vibr->vibr_timer);
+	cancel_work_sync(&vibr->vibr_work);
+	vibr_disable(vibr);
+	destroy_workqueue(vibr->vibr_queue);
 }
 
-static void vib_remove(struct platform_device *pdev)
+static int vib_probe(struct platform_device *pdev)
 {
-	struct reg_vibr *vibr = platform_get_drvdata(pdev);
+	struct device *dev = &pdev->dev;
+	struct reg_vibr *vibr;
+	int ret;
 
-	cancel_work_sync(&vibr->vibr_work);
-	hrtimer_cancel(&vibr->vibr_timer);
-	devm_led_classdev_unregister(&pdev->dev, &led_vibr);
+	vibr = devm_kzalloc(dev, sizeof(*vibr), GFP_KERNEL);
+	if (!vibr)
+		return -ENOMEM;
+
+	ret = mt_vibra_parse_dt(dev, &vibr->vibr_conf);
+	if (ret)
+		return ret;
+	ret = vibr_power_set(vibr);
+	if (ret)
+		return ret;
+
+	vibr->vibr_queue = create_singlethread_workqueue(VIB_DEVICE);
+	if (!vibr->vibr_queue)
+		return -ENOMEM;
+
+	INIT_WORK(&vibr->vibr_work, update_vibrator);
+	spin_lock_init(&vibr->vibr_lock);
+	hrtimer_init(&vibr->vibr_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	vibr->vibr_timer.function = mtk_vibrator_timer_func;
+	platform_set_drvdata(pdev, vibr);
+	ret = devm_add_action_or_reset(dev, vib_cleanup, vibr);
+	if (ret)
+		return ret;
+
+	vibr->oc_handle.notifier_call = regulator_oc_event;
+	ret = devm_regulator_register_notifier(vibr->vibr_conf.reg, &vibr->oc_handle);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot monitor vibrator regulator\n");
+
+	return devm_led_classdev_register(dev, &led_vibr);
 }
 
 static void vib_shutdown(struct platform_device *pdev)
@@ -458,7 +430,6 @@ static void vib_shutdown(struct platform_device *pdev)
 
 static struct platform_driver vibrator_driver = {
 	.probe = vib_probe,
-	.remove = vib_remove,
 	.shutdown = vib_shutdown,
 	.driver = {
 			.name = VIB_DEVICE,
