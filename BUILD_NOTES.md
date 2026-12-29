@@ -35,7 +35,21 @@ for the same options as the standalone build. Retain the matching DTB,
 DTBO, ramdisk, vendor firmware and signing configuration. The device tree
 is external and this ROM target was not built in this workspace.
 
-For a fast standalone check from the kernel root use:
+For a standalone build on Linux x86-64, the helper searches parent
+directories for the ROM prebuilts tree. A checkout under kernel/xiaomi/fire
+does not require lunch for this helper. For a separate checkout, export
+ANDROID_BUILD_TOP=/absolute/path/to/crdroid13. The preferred Clang and Rust
+releases are read from build.config.constants (r536225 and 1.82.0.p2).
+Other installed versions may be selected if these are absent. Check the
+versions printed at startup. Tools missing from the ROM must be supplied
+by the host. For Debian/Ubuntu the common host dependencies include
+build-essential, bc, flex, bison, libssl-dev, zlib1g-dev, libelf-dev,
+libdw-dev, lz4 and dwarves. Rust needs its matching library sources and
+bindgen needs libclang. The helper checks tool availability before merging
+the configuration. Expected VT, ZRAM and RFKILL redefinitions reflect
+deliberate overrides in fire_6_12.fragment.
+
+From the kernel root use:
 
     JOBS=4 ./scripts/build-fire.sh check
     JOBS=4 ./scripts/build-fire.sh image

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0
-# Run in a configured LLVM + Rust kernel development environment.
+# Build with Android prebuilts or a standalone LLVM + Rust environment.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 out=$(realpath -m "${FIRE_OUT:-$root/../out-fire-6.12}")
@@ -17,6 +17,102 @@ fi
 cd "$root"
 mkdir -p "$out"
 export ARCH=arm64 LLVM="${LLVM:-1}" LLVM_IAS=1
+
+# crDroid normally keeps the kernel at $ANDROID_BUILD_TOP/kernel/xiaomi/fire.
+# A standalone shell does not inherit Soong's tool search paths.
+top=${ANDROID_BUILD_TOP:-}
+if [[ -z "$top" ]]; then
+    parent=$(dirname "$root")
+    while [[ "$parent" != / ]]; do
+        if [[ -d "$parent/prebuilts/clang/host/linux-x86" ]]; then
+            top=$parent
+            break
+        fi
+        parent=$(dirname "$parent")
+    done
+fi
+
+# Prefer the branch's pinned releases, then the newest installed revision.
+find_prebuilt() {
+    local preferred=$1 pattern=$2 tool=$3 directory
+    if [[ -x "$preferred/bin/$tool" ]]; then
+        echo "$preferred"
+        return
+    fi
+    while IFS= read -r directory; do
+        if [[ -x "$directory/bin/$tool" ]]; then
+            echo "$directory"
+            return
+        fi
+    done < <(compgen -G "$pattern" | sort -Vr)
+}
+
+if [[ -n "$top" && -d "$top/prebuilts" ]]; then
+    source "$root/build.config.constants"
+    pre=$(cd "$top/prebuilts" && pwd -P)
+    clang_host=$pre/clang/host/linux-x86
+    rust_host=$pre/rust/linux-x86
+    clang_dir=$(find_prebuilt "$clang_host/clang-$CLANG_VERSION" "$clang_host/clang-r[0-9]*" clang)
+    rust_dir=$(find_prebuilt "$rust_host/$RUSTC_VERSION" "$rust_host/[0-9]*" rustc)
+    if [[ -n "$clang_dir" && "$LLVM" == 1 ]]; then
+        export PATH="$clang_dir/bin:$PATH"
+        for lib in "$clang_dir/lib" "$clang_dir/lib64"; do
+            if [[ -f "$lib/libclang.so" ]]; then
+                export LIBCLANG_PATH="$lib"
+                break
+            fi
+        done
+    fi
+    if [[ -n "$rust_dir" ]]; then
+        export PATH="$rust_dir/bin:$PATH"
+        export RUST_LIB_SRC="$rust_dir/lib/rustlib/src/rust/library"
+    fi
+    host=$pre/build-tools/linux-x86
+    if ! command -v bison >/dev/null && [[ -x "$host/bin/bison" && -d "$pre/build-tools/common/bison" ]]; then
+        export BISON_PKGDATADIR="$pre/build-tools/common/bison"
+        export M4="$host/bin/m4"
+    fi
+    kt=$pre/kernel-build-tools/linux-x86
+    export PATH="$pre/clang-tools/linux-x86/bin:$PATH:$host/bin:$kt/bin"
+    if ! command -v bc >/dev/null && [[ -x "$host/bin/gavinhoward-bc" ]]; then
+        mkdir -p "$out/fire-host/bin"
+        ln -sfn "$host/bin/gavinhoward-bc" "$out/fire-host/bin/bc"
+        export PATH="$out/fire-host/bin:$PATH"
+    fi
+    # Supply libelf and libdw to kernel host tools without overriding system OpenSSL.
+    if [[ ! -f /usr/include/libelf.h || ! -f /usr/include/elfutils/libdw.h ]] &&
+       [[ -f "$kt/include/libelf.h" && -f "$kt/lib64/libelf.so" && -f "$kt/lib64/libdw.so" ]]; then
+        mkdir -p "$out/fire-host/lib"
+        ln -sfn "$kt/lib64/libelf.so" "$out/fire-host/lib/libelf.so"
+        ln -sfn "$kt/lib64/libdw.so" "$out/fire-host/lib/libdw.so"
+        export HOSTCFLAGS="${HOSTCFLAGS:-} -idirafter $kt/include"
+        export HOSTLDFLAGS="${HOSTLDFLAGS:-} -L$out/fire-host/lib -Wl,-rpath,$kt/lib64"
+    fi
+fi
+
+prefix='' suffix=''
+case "$LLVM" in
+    */) prefix=$LLVM ;;
+    -*) suffix=$LLVM ;;
+esac
+cc="${prefix}clang${suffix}"
+missing=()
+for tool in "$cc" "${prefix}ld.lld${suffix}" rustc bindgen flex bison m4 bc make; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+done
+if [[ "${targets[0]}" == Image.lz4 ]] && ! command -v lz4 >/dev/null; then
+    missing+=(lz4)
+fi
+if (( ${#missing[@]} )); then
+    echo "Missing build tools: ${missing[*]}" >&2
+    echo "Set ANDROID_BUILD_TOP to your ROM root or configure PATH. See BUILD_NOTES.md." >&2
+    exit 1
+fi
+echo "Compiler: $(command -v "$cc")"
+"$cc" --version
+rustc --version
+bindgen --version
+
 unset KCONFIG_CONFIG
 bash scripts/kconfig/merge_config.sh -m -O "$out" arch/arm64/configs/gki_defconfig fire_6_12.fragment
 make O="$out" -j"$jobs" olddefconfig
