@@ -81,7 +81,7 @@ static unsigned int __gpufreq_dvfs_enable(void);
 static void __gpufreq_set_dvfs_state(unsigned int set, unsigned int state);
 static void __gpufreq_set_timestamp(void);
 static void __gpufreq_check_bus_idle(void);
-static void __gpufreq_dump_bringup_status(struct platform_device *pdev);
+static void __maybe_unused __gpufreq_dump_bringup_status(struct platform_device *pdev);
 static void __gpufreq_measure_power(void);
 static void __gpufreq_set_springboard(void);
 static void __iomem *__gpufreq_of_ioremap(const char *node_name, int idx);
@@ -118,9 +118,8 @@ static unsigned int __gpufreq_bringup(void);
 /* init function */
 static void __gpufreq_init_shader_present(void);
 static void __gpufreq_segment_adjustment(struct platform_device *pdev);
-static void __gpufreq_custom_adjustment(void);
-static void __gpufreq_avs_adjustment(void);
-static void __gpufreq_aging_adjustment(void);
+static void __maybe_unused __gpufreq_custom_adjustment(void);
+static void __maybe_unused __gpufreq_aging_adjustment(void);
 static int __gpufreq_init_opp_idx(void);
 static int __gpufreq_init_opp_table(struct platform_device *pdev);
 static int __gpufreq_init_segment_id(struct platform_device *pdev);
@@ -180,7 +179,6 @@ static struct gpufreq_status g_gpu;
 
 //thermal
 static struct mt_gpufreq_power_table_info *g_power_table;
-static bool g_thermal_protect_limited_ignore_state;
 static int (*mt_gpufreq_wrap_fp)(void);
 
 static enum gpufreq_dvfs_state g_dvfs_state;
@@ -730,8 +728,6 @@ static void __mt_gpufreq_calculate_power(unsigned int idx, unsigned int freq,
 {
 	unsigned int p_total = 0;
 	unsigned int p_dynamic = 0;
-	unsigned int ref_freq = 0;
-	unsigned int ref_volt = 0;
 	int p_leakage = 0;
 
 	p_dynamic = __gpufreq_get_dyn_pgpu(freq, volt);
@@ -2086,7 +2082,6 @@ done:
 static int __gpufreq_mtcmos_control(enum gpufreq_power_state power)
 {
 	int ret = GPUFREQ_SUCCESS;
-	u32 val = 0;
 
 	GPUFREQ_TRACE_START("power=%d", power);
 
@@ -2513,7 +2508,6 @@ static void __gpufreq_aging_adjustment(void)
 {
 	struct gpufreq_adj_info *aging_adj = NULL;
 	int adj_num = 0;
-	int i;
 	unsigned int aging_table_idx = GPUFREQ_AGING_MOST_AGRRESIVE;
 	adj_num = g_gpu.signed_opp_num;
 
@@ -2948,7 +2942,6 @@ static int __gpufreq_init_platform_info(struct platform_device *pdev)
 {
 	struct device *gpufreq_dev = &pdev->dev;
 	struct device_node *of_wrapper = NULL;
-	struct resource *res = NULL;
 	int ret = GPUFREQ_ENOENT;
 
 	GPUFREQ_TRACE_START("pdev=0x%x", pdev);

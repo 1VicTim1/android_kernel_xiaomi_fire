@@ -35,8 +35,6 @@ static unsigned int g_dual_buck;
 static unsigned int g_gpueb_support;
 static unsigned int g_debug_power_state;
 static unsigned int g_debug_margin_mode;
-static int g_fixed_oppidx_gpu;
-static int g_fixed_oppidx_stack;
 static unsigned int g_fixed_fgpu;
 static unsigned int g_fixed_vgpu;
 static unsigned int g_fixed_fstack;
@@ -557,7 +555,7 @@ done:
 }
 
 /* PROCFS: show current power state */
-static int mfgsys_power_control_proc_show(struct seq_file *m, void *v)
+static int __maybe_unused mfgsys_power_control_proc_show(struct seq_file *m, void *v)
 {
 	mutex_lock(&gpufreq_debug_lock);
 
@@ -576,7 +574,7 @@ static int mfgsys_power_control_proc_show(struct seq_file *m, void *v)
  * power_on: power on once
  * power_off: power off once
  */
-static ssize_t mfgsys_power_control_proc_write(struct file *file,
+static ssize_t __maybe_unused mfgsys_power_control_proc_write(struct file *file,
 		const char __user *buffer, size_t count, loff_t *data)
 {
 	int ret = GPUFREQ_SUCCESS;
@@ -654,7 +652,7 @@ static int asensor_info_proc_show(struct seq_file *m, void *v)
 	return GPUFREQ_SUCCESS;
 }
 
-static int mfgsys_config_proc_show(struct seq_file *m, void *v)
+static int __maybe_unused mfgsys_config_proc_show(struct seq_file *m, void *v)
 {
 	const struct gpufreq_adj_info *aging_table_gpu = NULL;
 	const struct gpufreq_adj_info *aging_table_stack = NULL;
@@ -730,7 +728,7 @@ static int mfgsys_config_proc_show(struct seq_file *m, void *v)
 	return GPUFREQ_SUCCESS;
 }
 
-static ssize_t mfgsys_config_proc_write(struct file *file,
+static ssize_t __maybe_unused mfgsys_config_proc_write(struct file *file,
 		const char __user *buffer, size_t count, loff_t *data)
 {
 	int ret = GPUFREQ_SUCCESS;
@@ -1111,7 +1109,7 @@ done:
 /* DEBUGFS : initialization */
 DEBUG_FOPS_RO(history);
 
-static int gpufreq_create_debugfs(void)
+static int __maybe_unused gpufreq_create_debugfs(void)
 {
 	struct dentry *dir = NULL;
 	int i = 0;

@@ -629,7 +629,7 @@ done:
 int gpuppm_limited_commit(enum gpufreq_target target, int oppidx)
 {
 	int limited_idx = 0;
-	int cur_ceiling = 0, cur_floor = 0, min_oppidx = 0;
+	int cur_ceiling = 0, cur_floor = 0;
 	int ret = GPUFREQ_SUCCESS;
 
 	GPUFREQ_TRACE_START("target=%d, oppidx=%d", target, oppidx);

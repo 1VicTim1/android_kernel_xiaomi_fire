@@ -22,7 +22,6 @@
 #include <linux/mutex.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
-#include <linux/soc/mediatek/mtk_tinysys_ipi.h>
 
 #include <gpufreq_v2_legacy.h>
 #include <gpufreq_ipi.h>
@@ -55,7 +54,6 @@ static int gpufreq_validate_target(unsigned int *target);
 static void gpufreq_dump_infra_status_no_lock(char *log_buf, int *log_len, int log_size);
 static void gpufreq_dump_dvfs_status(char *log_buf, int *log_len, int log_size);
 static void gpufreq_dump_power_tracker_status(void);
-static void gpufreq_abort(void);
 
 /**
  * ===============================================
@@ -76,19 +74,14 @@ static struct platform_driver g_gpufreq_wrapper_pdrv = {
 	},
 };
 
-static int g_ipi_channel;
 static unsigned int g_dual_buck;
 static unsigned int g_gpueb_support;
 static unsigned int g_gpufreq_bringup;
-static unsigned int g_ipi_magic;
 static struct gpufreq_shared_status *g_shared_status;
-static phys_addr_t g_shared_mem_pa;
-static unsigned int g_shared_mem_size;
 static struct gpufreq_platform_fp *gpufreq_fp;
 static struct gpuppm_platform_fp *gpuppm_fp;
 static struct gpufreq_ipi_data g_recv_msg;
 static unsigned long g_ipi_irq_flags;
-static unsigned long g_pwr_irq_flags;
 static raw_spinlock_t gpufreq_ipi_lock;
 static DEFINE_MUTEX(gpufreq_power_lock);
 
@@ -192,7 +185,7 @@ EXPORT_SYMBOL(gpufreq_active_sleep_ctrl_enable);
 unsigned int gpufreq_get_power_state(void)
 {
 	enum gpufreq_power_state power_state = GPU_PWR_OFF;
-	int power_count = 0, active_count = 0;
+	int power_count = 0;
 
 	/* implement on EB */
 	if (g_shared_status) {
@@ -1154,7 +1147,6 @@ EXPORT_SYMBOL(gpufreq_get_cur_limit_idx);
  ***********************************************************************************/
 unsigned int gpufreq_get_cur_limiter(enum gpufreq_target target, enum gpuppm_limit_type limit)
 {
-	struct gpufreq_shared_status *shared_status = NULL;
 	unsigned int limiter = 0;
 
 	if (gpufreq_validate_target(&target))
@@ -1169,6 +1161,8 @@ unsigned int gpufreq_get_cur_limiter(enum gpufreq_target target, enum gpuppm_lim
 	//todo : need refactor later
 #if GPUFREQ_TODO
 	if (g_gpueb_support) {
+		struct gpufreq_shared_status *shared_status = NULL;
+
 		shared_status = (struct gpufreq_shared_status *)(uintptr_t)g_status_shared_mem_va;
 
 		if (target == TARGET_STACK && shared_status) {
@@ -1296,8 +1290,6 @@ int gpufreq_update_debug_opp_info(void)
 const struct gpufreq_opp_info *gpufreq_get_working_table(enum gpufreq_target target)
 {
 	const struct gpufreq_opp_info *opp_table = NULL;
-	struct gpufreq_ipi_data send_msg = {};
-	int ret = GPUFREQ_SUCCESS;
 
 	if (gpufreq_validate_target(&target))
 		goto done;
@@ -1305,6 +1297,9 @@ const struct gpufreq_opp_info *gpufreq_get_working_table(enum gpufreq_target tar
 	/* implement on EB */
 #if GPUFREQ_TODO
 	if (g_gpueb_support) {
+		struct gpufreq_ipi_data send_msg = {};
+		int ret = GPUFREQ_SUCCESS;
+
 		send_msg.cmd_id = CMD_GET_WORKING_TABLE;
 		send_msg.target = target;
 
@@ -1335,9 +1330,7 @@ EXPORT_SYMBOL(gpufreq_get_working_table);
  ***********************************************************************************/
 const struct gpufreq_opp_info *gpufreq_get_signed_table(enum gpufreq_target target)
 {
-	struct gpufreq_ipi_data send_msg = {};
 	const struct gpufreq_opp_info *opp_table = NULL;
-	int ret = GPUFREQ_SUCCESS;
 
 	if (gpufreq_validate_target(&target))
 		goto done;
@@ -1345,6 +1338,9 @@ const struct gpufreq_opp_info *gpufreq_get_signed_table(enum gpufreq_target targ
 	/* implement on EB */
 #if GPUFREQ_TODO
 	if (g_gpueb_support) {
+		struct gpufreq_ipi_data send_msg = {};
+		int ret = GPUFREQ_SUCCESS;
+
 		send_msg.cmd_id = CMD_GET_SIGNED_TABLE;
 		send_msg.target = target;
 
@@ -1374,12 +1370,13 @@ done:
  ***********************************************************************************/
 int gpufreq_set_stress_test(unsigned int mode)
 {
-	struct gpufreq_ipi_data send_msg = {};
 	int ret = GPUFREQ_SUCCESS;
 
 #if GPUFREQ_TODO
 	/* implement on EB */
 	if (g_gpueb_support) {
+		struct gpufreq_ipi_data send_msg = {};
+
 		send_msg.cmd_id = CMD_SET_STRESS_TEST;
 		send_msg.u.mode = mode;
 
@@ -1407,9 +1404,7 @@ int gpufreq_set_stress_test(unsigned int mode)
  ***********************************************************************************/
 const struct gpuppm_limit_info *gpufreq_get_limit_table(enum gpufreq_target target)
 {
-	struct gpufreq_ipi_data send_msg = {};
 	const struct gpuppm_limit_info *limit_table = NULL;
-	int ret = GPUFREQ_SUCCESS;
 
 	if (gpufreq_validate_target(&target))
 		goto done;
@@ -1417,6 +1412,9 @@ const struct gpuppm_limit_info *gpufreq_get_limit_table(enum gpufreq_target targ
 #if GPUFREQ_TODO
 	/* implement on EB */
 	if (g_gpueb_support) {
+		struct gpufreq_ipi_data send_msg = {};
+		int ret = GPUFREQ_SUCCESS;
+
 		send_msg.cmd_id = CMD_GET_LIMIT_TABLE;
 		send_msg.target = target;
 
@@ -1808,13 +1806,6 @@ static void gpufreq_dump_power_tracker_status(void)
  * Function Name      : gpufreq_abort
  * Description        : Trigger exception when fatal error and dump infra status
  ***********************************************************************************/
-static void gpufreq_abort(void)
-{
-	gpufreq_dump_infra_status_no_lock(NULL, NULL, 0);
-
-	BUG_ON(1);
-}
-
 #if IS_ENABLED(CONFIG_DEVAPC_ARCH_MULTI)
 static bool gpufreq_devapc_vio_callback(void)
 {
@@ -1996,8 +1987,6 @@ done:
  ***********************************************************************************/
 struct gpufreq_debug_opp_info gpufreq_get_debug_opp_info(enum gpufreq_target target)
 {
-	struct gpufreq_shared_status *shared_status = NULL;
-	struct gpufreq_ipi_data send_msg = {};
 	struct gpufreq_debug_opp_info opp_info = {};
 
 	if (gpufreq_validate_target(&target))
@@ -2006,6 +1995,9 @@ struct gpufreq_debug_opp_info gpufreq_get_debug_opp_info(enum gpufreq_target tar
 #if GPUFREQ_TODO
 	/* implement on EB */
 	if (g_gpueb_support) {
+		struct gpufreq_shared_status *shared_status = NULL;
+		struct gpufreq_ipi_data send_msg = {};
+
 		shared_status = (struct gpufreq_shared_status *)(uintptr_t)g_status_shared_mem_va;
 		send_msg.cmd_id = CMD_GET_DEBUG_OPP_INFO;
 		send_msg.target = target;
@@ -2033,8 +2025,6 @@ done:
  ***********************************************************************************/
 struct gpufreq_debug_limit_info gpufreq_get_debug_limit_info(enum gpufreq_target target)
 {
-	struct gpufreq_shared_status *shared_status = NULL;
-	struct gpufreq_ipi_data send_msg = {};
 	struct gpufreq_debug_limit_info limit_info = {};
 
 	if (gpufreq_validate_target(&target))
@@ -2043,6 +2033,9 @@ struct gpufreq_debug_limit_info gpufreq_get_debug_limit_info(enum gpufreq_target
 #if GPUFREQ_TODO
 	/* implement on EB */
 	if (g_gpueb_support) {
+		struct gpufreq_shared_status *shared_status = NULL;
+		struct gpufreq_ipi_data send_msg = {};
+
 		shared_status = (struct gpufreq_shared_status *)(uintptr_t)g_status_shared_mem_va;
 		send_msg.cmd_id = CMD_GET_DEBUG_LIMIT_INFO;
 		send_msg.target = target;
