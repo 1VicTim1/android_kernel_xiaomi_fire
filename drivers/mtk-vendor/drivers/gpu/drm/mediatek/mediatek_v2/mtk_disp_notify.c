@@ -5,7 +5,6 @@
 
 #include <linux/module.h>
 #include "mtk_disp_notify.h"
-#include "mtk_log.h"
 
 static BLOCKING_NOTIFIER_HEAD(disp_notifier_list);
 static BLOCKING_NOTIFIER_HEAD(disp_sub_notifier_list);
@@ -16,7 +15,7 @@ int mtk_disp_notifier_register(const char *source, struct notifier_block *nb)
 	if (!source)
 		return -EINVAL;
 
-	DDPFUNC(":%s", source);
+	pr_debug("%s: %s\n", __func__, source);
 
 	return blocking_notifier_chain_register(&disp_notifier_list, nb);
 }
@@ -39,7 +38,7 @@ int mtk_disp_sub_notifier_register(const char *source, struct notifier_block *nb
 	if (!source)
 		return -EINVAL;
 
-	DDPFUNC(":%s", source);
+	pr_debug("%s: %s\n", __func__, source);
 
 	return blocking_notifier_chain_register(&disp_sub_notifier_list, nb);
 }
@@ -62,7 +61,7 @@ int mtk_disp_3rd_notifier_register(const char *source, struct notifier_block *nb
 	if (!source)
 		return -EINVAL;
 
-	DDPFUNC(":%s", source);
+	pr_debug("%s: %s\n", __func__, source);
 
 	return blocking_notifier_chain_register(&disp_3rd_notifier_list, nb);
 }

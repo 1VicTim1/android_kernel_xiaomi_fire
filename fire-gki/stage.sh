@@ -29,6 +29,10 @@ cp -p --parents -t "$dest" drivers/rtc/rtc-mt6397.c drivers/input/keyboard/mtk-p
 cp -p --parents -t "$dest" drivers/usb/phy/phy-generic.{c,h} \
     drivers/usb/musb/{*.h,musb_core.c,musb_trace.c,musb_gadget_ep0.c,musb_gadget.c,musb_debugfs.c,mediatek.c}
 
+cp -p --parents -t "$dest" drivers/mtk-vendor/drivers/input/keyboard/mtk-kpd.c \
+    drivers/mtk-vendor/drivers/input/touchscreen/focaltech_FT8720/{*.[ch],include/firmware/fw_sample.i} \
+    drivers/mtk-vendor/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_notify.{c,h}
+
 gpu=drivers/mtk-vendor/drivers/gpu/mediatek
 cp -p --parents -t "$dest" "$gpu"/hal/mtk_gpu_utility.c \
     "$gpu"/gpufreq/v2_legacy/{gpufreq_v2_legacy,gpufreq_history_legacy,gpufreq_debug_legacy,gpufreq_history_mt6768,gpuppm_legacy,gpufreq_mt6768}.c
@@ -44,6 +48,7 @@ print-outs:
 	@echo 'kernel_module('
 	@echo '    name = "fire_modules",'
 	@echo '    kernel_build = "//common:kernel_aarch64",'
+	@echo '    srcs = glob(["**/*.c", "**/*.h", "**/*.i", "Kbuild", "Makefile"]),'
 	@echo '    outs = ['
 	@for mod in $(sort $(obj-m:.o=.ko)); do printf '        "%s",\n' "$$mod"; done
 	@echo '    ],'

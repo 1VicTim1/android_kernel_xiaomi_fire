@@ -346,6 +346,7 @@ static struct platform_driver kpd_pdrv = {
 	},
 };
 module_platform_driver(kpd_pdrv);
+MODULE_DEVICE_TABLE(of, kpd_of_match);
 
 int ktf_mtk_kpd_test(char *str)
 {

@@ -32,6 +32,8 @@
 /*****************************************************************************
 * 1.Included header files
 *****************************************************************************/
+#include <linux/module.h>
+#include <linux/of.h>
 #include <linux/vmalloc.h>
 #include <linux/init.h>
 #include <linux/platform_data/spi-mt65xx.h>
@@ -52,12 +54,26 @@
  */
 static const char *fts_fw_name(void)
 {
-    if (strstr(saved_command_line, "dsi_panel_m19a_42_03_0d"))
+#ifdef MODULE
+    /* LK provides the panel ID in /chosen/bootargs on fire. */
+    const char *bootargs;
+
+    if (!of_chosen || of_property_read_string(of_chosen, "bootargs", &bootargs))
+        return FTS_FW_NAME_PREX_WITH_REQUEST;
+#else
+    const char *bootargs = saved_command_line;
+#endif
+
+    if (strstr(bootargs, "dsi_panel_m19a_42_03_0d"))
         return "focaltech_8725_2_fw";
-    if (strstr(saved_command_line, "dsi_panel_m19a_42_03_0c"))
+    if (strstr(bootargs, "dsi_panel_m19a_42_03_0c"))
         return "focaltech_8725_fw";
     return FTS_FW_NAME_PREX_WITH_REQUEST;
 }
+MODULE_FIRMWARE(FTS_FW_NAME_PREX_WITH_REQUEST ".bin");
+MODULE_FIRMWARE("focaltech_8725_fw.bin");
+MODULE_FIRMWARE("focaltech_8725_2_fw.bin");
+
 #define FTS_READ_BOOT_ID_TIMEOUT                    3
 #define FTS_FLASH_PACKET_LENGTH_SPI_LOW             (4 * 1024 - 4)
 #define FTS_FLASH_PACKET_LENGTH_SPI                 (32 * 1024 - 16)

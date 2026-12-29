@@ -67,3 +67,10 @@ musb-flags := -DCONFIG_USB_MUSB_HDRC_MODULE=1 -DCONFIG_USB_MUSB_GADGET=1 \
 	-DCONFIG_USB_MUSB_MEDIATEK_MODULE=1 -DCONFIG_MUSB_PIO_ONLY=1 \
 	-DCONFIG_NOP_USB_XCEIV_MODULE=1 -I$(src)/$(musb)
 $(foreach file,$(musb_hdrc-y) $(fire-musb-mtk-y) drivers/usb/phy/phy-generic.o,$(eval CFLAGS_$(file) += $(musb-flags)))
+
+input_dir := drivers/mtk-vendor/drivers/input
+touch_dir := $(input_dir)/touchscreen/focaltech_FT8720
+obj-m += $(input_dir)/keyboard/mtk-kpd.o
+obj-m += drivers/mtk-vendor/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_notify.o
+obj-m += fts_8720.o
+fts_8720-y := $(addprefix $(touch_dir)/focaltech_,core.o ex_fun.o ex_mode.o gesture.o esdcheck.o point_report_check.o proximity.o flash.o spi.o)
