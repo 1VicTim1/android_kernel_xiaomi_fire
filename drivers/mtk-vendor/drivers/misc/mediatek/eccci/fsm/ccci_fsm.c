@@ -317,7 +317,7 @@ int fsm_append_event(struct ccci_fsm_ctl *ctl, enum CCCI_FSM_EVENT event_id,
 		atomic_set(&(ctl->fs_ongoing), 0);
 		return 0;
 	}
-	event = kmalloc(sizeof(struct ccci_fsm_event) + length,
+	event = kmalloc(struct_size(event, data, length),
 		in_interrupt() ? GFP_ATOMIC : GFP_KERNEL);
 	if (!event) {
 		CCCI_ERROR_LOG(0, FSM,
@@ -508,19 +508,32 @@ static void fsm_routine_exception(struct ccci_fsm_ctl *ctl,
 		fsm_finish_command(ctl, cmd, 1);
 }
 
-static void append_runtime_feature(char **p_rt_data,
+struct runtime_writer {
+	void __iomem *base;
+	size_t used;
+	int error;
+};
+
+static void append_runtime_feature(struct runtime_writer *writer,
 	struct ccci_runtime_feature *rt_feature, void *data)
 {
-	CCCI_DEBUG_LOG(-1, FSM,
-		"append rt_data %p, feature %u len %u\n",
-		*p_rt_data, rt_feature->feature_id,
-		rt_feature->data_len);
-	memcpy_toio(*p_rt_data, rt_feature,
-		sizeof(struct ccci_runtime_feature));
-	*p_rt_data += sizeof(struct ccci_runtime_feature);
-	if (data != NULL) {
-		memcpy_toio(*p_rt_data, data, rt_feature->data_len);
-		*p_rt_data += rt_feature->data_len;
+	size_t left = CCCI_SMEM_SIZE_RUNTIME_AP - writer->used;
+
+	if (writer->error)
+		return;
+	if (left < sizeof(*rt_feature) ||
+	    rt_feature->data_len > left - sizeof(*rt_feature) ||
+	    (!data && rt_feature->data_len)) {
+		CCCI_ERROR_LOG(0, FSM, "runtime feature %u len=%u left=%zu invalid\n",
+			       rt_feature->feature_id, rt_feature->data_len, left);
+		writer->error = -EMSGSIZE;
+		return;
+	}
+	memcpy_toio(writer->base + writer->used, rt_feature, sizeof(*rt_feature));
+	writer->used += sizeof(*rt_feature);
+	if (rt_feature->data_len) {
+		memcpy_toio(writer->base + writer->used, data, rt_feature->data_len);
+		writer->used += rt_feature->data_len;
 	}
 }
 
@@ -892,7 +905,7 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length)
 	struct ccci_smem_region *region;
 	struct ccci_smem_region *rt_data_region =
 		ccci_md_get_smem_by_user_id(SMEM_USER_RAW_RUNTIME_DATA);
-	char *rt_data = NULL;
+	struct runtime_writer rt_data = {};
 	struct ccci_runtime_feature rt_feature;
 	/*runtime feature type */
 	struct ccci_runtime_share_memory rt_shm;
@@ -908,11 +921,14 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length)
 	unsigned int c2k_flags = 0;
 	int adc_val = 0;
 
-	if (rt_data_region == NULL) {
-		CCCI_ERROR_LOG(0, FSM, "Error: %s rt_data_region is NULL\n", __func__);
-		return -1;
+	if (!data || length != sizeof(struct ccci_header) + sizeof(*md_feature))
+		return -EINVAL;
+	if (!rt_data_region || !rt_data_region->base_ap_view_vir ||
+	    rt_data_region->size < CCCI_SMEM_SIZE_RUNTIME_AP + CCCI_SMEM_SIZE_RUNTIME_MD) {
+		CCCI_ERROR_LOG(0, FSM, "runtime SMEM missing or too small\n");
+		return -ENOSPC;
 	}
-	rt_data = (char *)rt_data_region->base_ap_view_vir;
+	rt_data.base = rt_data_region->base_ap_view_vir;
 	CCCI_BOOTUP_LOG(0, FSM,
 		"prepare_runtime_data  AP total %u features\n",
 		MD_RUNTIME_FEATURE_ID_MAX);
@@ -925,7 +941,7 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length)
 
 	if (md_feature->head_pattern != MD_FEATURE_QUERY_PATTERN ||
 	    md_feature->tail_pattern != MD_FEATURE_QUERY_PATTERN) {
-		CCCI_BOOTUP_LOG(0, FSM,
+		CCCI_ERROR_LOG(0, FSM,
 			"md_feature pattern is wrong: head 0x%x, tail 0x%x\n",
 			md_feature->head_pattern, md_feature->tail_pattern);
 		return -1;
@@ -940,7 +956,7 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length)
 			CCCI_FEATURE_MUST_SUPPORT &&
 		    md_feature_ap.feature_set[i].support_mask <
 			CCCI_FEATURE_MUST_SUPPORT) {
-			CCCI_BOOTUP_LOG(0, FSM,
+			CCCI_ERROR_LOG(0, FSM,
 				"feature %u not support for AP\n",
 				rt_feature.feature_id);
 			return -1;
@@ -1396,7 +1412,11 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length)
 
 	}
 
-	total_len = rt_data - (char *)rt_data_region->base_ap_view_vir;
+	if (rt_data.error)
+		return rt_data.error;
+	total_len = rt_data.used;
+	CCCI_NORMAL_LOG(0, FSM, "HS1 runtime ready: %u bytes, region %u bytes\n",
+			total_len, rt_data_region->size);
 	CCCI_BOOTUP_DUMP_LOG(0, FSM, "AP runtime data\n");
 	ccci_util_mem_dump(CCCI_DUMP_BOOTUP,
 		rt_data_region->base_ap_view_vir, total_len);
@@ -1506,25 +1526,23 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 				hs1_got = 1;
 				fsm_broadcast_state(ctl, BOOT_WAITING_FOR_HS2);
 
-				if (event->length
-					== sizeof(struct md_query_ap_feature)
-					+ sizeof(struct ccci_header))
-					ccci_md_prepare_runtime_data(
-						event->data, event->length);
-				else if (event->length
-						== sizeof(struct ccci_header))
-					CCCI_NORMAL_LOG(0, FSM,
-						"old handshake1 message\n");
+				if (event->length == sizeof(struct ccci_header))
+					ret = 0; /* Legacy handshake without feature query. */
 				else
-					CCCI_ERROR_LOG(0, FSM,
-						"invalid MD_QUERY_MSG %d\n",
-						event->length);
+					ret = ccci_md_prepare_runtime_data(event->data,
+									   event->length);
+				CCCI_NORMAL_LOG(0, FSM, "HS1 length=%u prepare=%d\n",
+						event->length, ret);
 				fsm_finish_event(ctl, event);
 				spin_unlock_irqrestore(&ctl->event_lock, flags);
+				if (ret)
+					goto fail;
 				ccci_md_dump_info(DUMP_MD_BOOTUP_STATUS, NULL, 0);
 				/* this API would alloc skb */
 				ret = ccci_md_send_runtime_data();
 				CCCI_NORMAL_LOG(0, FSM, "send runtime data %d\n", ret);
+				if (ret)
+					goto fail;
 				spin_lock_irqsave(&ctl->event_lock, flags);
 			} else if (event->event_id == CCCI_EVENT_HS2) {
 				hs2_got = 1;

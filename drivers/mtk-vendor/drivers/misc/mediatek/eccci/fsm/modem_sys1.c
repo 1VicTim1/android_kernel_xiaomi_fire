@@ -624,7 +624,11 @@ static int md_cd_send_runtime_data_v2(struct ccci_modem *md,
 	else
 		md_cd_smem_sub_region_init_new(md);
 
+	/* Publish runtime SMEM and SRAM before ringing the CCIF doorbell. */
+	wmb();
 	ret = ccci_hif_send_data(CCIF_HIF_ID, H2D_SRAM);
+	CCCI_NORMAL_LOG(0, TAG, "HS1 CCIF packet=%d multi_mpu=%d result=%d\n",
+			packet_size, md->multi_md_mpu_support, ret);
 	return ret;
 }
 

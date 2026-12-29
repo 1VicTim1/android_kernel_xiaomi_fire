@@ -908,6 +908,10 @@ static int md_ccif_send(unsigned char hif_id, int channel_id)
 
 	busy = ccif_read32(ccif_ctrl->ccif_ap_base, APCCIF_BUSY);
 	if (busy & (1 << channel_id)) {
+		if (channel_id == H2D_SRAM) {
+			CCCI_ERROR_LOG(0, TAG, "HS1 CCIF SRAM busy, notification not sent\n");
+			return -EBUSY;
+		}
 		CCCI_REPEAT_LOG(0, TAG, "CCIF channel %d busy\n", channel_id);
 	} else {
 		ccif_write32(ccif_ctrl->ccif_ap_base,
