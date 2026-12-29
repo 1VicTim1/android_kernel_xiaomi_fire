@@ -406,12 +406,57 @@ static int fts_read_bootid(struct fts_ts_data *ts_data, u8 *id)
     ret = fts_read(id_cmd, id_cmd_len, chip_id, 2);
     if ((ret < 0) || (0x0 == chip_id[0]) || (0x0 == chip_id[1])) {
         FTS_ERROR("read boot id fail,read:0x%02x%02x", chip_id[0], chip_id[1]);
+        /* fts_read copies the received bytes before validating the CRC. */
+        if (ret < 0 && chip_id[0] == 0x0e && chip_id[1] == 0x4b)
+            return -EILSEQ;
         return -EIO;
     }
 
     id[0] = chip_id[0];
     id[1] = chip_id[1];
     return 0;
+}
+
+/*
+ * A 0d panel can return the entire boot ID and CRC one bit early
+ * (87 25 d3 47 -> 0e 4b a6 8e). Calibration during firmware download
+ * is too late if probe cannot identify the IC. Never repair the bytes
+ * in software: require a valid CRC and an ID in the chip table.
+ */
+static int fts_fire_retry_boot_id(struct fts_ts_data *ts)
+{
+    struct spi_device *spi = ts->spi;
+    void *saved_conf = spi->controller_data;
+    u32 saved_hz = spi->max_speed_hz;
+    u8 id[2];
+    int i, ret;
+
+    dev_info(ts->dev, "fire-fts: shifted boot ID, checking SPI timing\n");
+    for (i = 0; ; i++) {
+        ret = fts_fire_probe_timing(spi, i);
+        if (ret == -ENOENT)
+            break;
+        if (ret)
+            continue;
+
+        fts_reset_proc(0);
+        msleep(FTS_CMD_START_DELAY);
+        if (fts_read_bootid(ts, id))
+            continue;
+        if (fts_get_chip_types(ts, id[0], id[1], INVALID))
+            continue;
+
+        dev_info(ts->dev, "fire-fts: boot ID %02x%02x recovered at %u Hz, timing %d\n",
+                 id[0], id[1], spi->max_speed_hz, i);
+        return 0;
+    }
+
+    spi->controller_data = saved_conf;
+    spi->max_speed_hz = saved_hz;
+    ret = spi_setup(spi);
+    if (ret)
+        dev_err(ts->dev, "fire-fts: failed to restore probe timing: %d\n", ret);
+    return -EIO;
 }
 
 /*****************************************************************************
@@ -428,6 +473,7 @@ static int fts_get_ic_information(struct fts_ts_data *ts_data)
 {
     int ret = 0;
     int cnt = 0;
+    int shifted = 0;
     u8 chip_id[2] = { 0 };
 
     ts_data->ic_info.is_incell = FTS_CHIP_IDC;
@@ -439,6 +485,8 @@ static int fts_get_ic_information(struct fts_ts_data *ts_data)
 
         ret = fts_read_bootid(ts_data, &chip_id[0]);
         if (ret < 0) {
+            if (ret == -EILSEQ)
+                shifted++;
             FTS_DEBUG("read boot id fail,retry:%d", cnt);
             continue;
         }
@@ -453,6 +501,10 @@ static int fts_get_ic_information(struct fts_ts_data *ts_data)
     }
 
     if (cnt >= 3) {
+        if (shifted >= 2 && !fts_fire_spi66 && ts_data->spi &&
+            !fts_fire_retry_boot_id(ts_data))
+            return 0;
+
         FTS_ERROR("get ic informaton fail: rst gpio %d=%d irq gpio %d=%d",
                   ts_data->pdata->reset_gpio,
                   gpio_get_value(ts_data->pdata->reset_gpio),

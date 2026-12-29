@@ -76,3 +76,23 @@ gestures and proximity during calls. Repeat interrupt counts after taps.
 * Display reload holds a separate IRQ reference through recalibration.
   Power-down waits for in-flight reload. Measure blanking latency on
   failing SPI links. A long calibration may delay screen-off.
+
+## FT8725 boot ID failure in expdb
+
+The retained FTS records span attempts 5 through 13 (46–128 s).
+There are 81 identical 0e 4b a6 8e frames and 27 exhausted reads of
+register 90 (status 06, spi=0). For 87 25 the driver's reflected CRC
+(init ffff, polynomial 8408) is 47d3, low byte first. The complete
+87 25 d3 47 frame shifted left by one bit gives exactly 0e 4b a6 8e.
+This supports a sampling/framing issue, without identifying its physical cause.
+The GED Oops identifies itself as 6.6.143 and cannot diagnose a 6.12 reboot.
+
+On normal mode 3 only, after all three initial ID reads fail with at
+least two shifted responses, retry identification at up to 24 supported
+SPI settings. Require CRC and chip table match. Restore timing on exhaustion.
+The extra resets may delay failed probes. No new cmdline options.
+Rebuild the same targets above. FTS archive built and simulated tests
+passed for normal ID, no response, fixed mode, exhausted search and recovery.
+Full image and hardware remain untested. Watch for "shifted boot ID",
+"boot ID 8725 recovered", "boot download 0", "boot validation 0".
+Repeat cold boots on 0d and regression-test 0c and idle separately.

@@ -291,6 +291,7 @@ enum _FTS_GESTURE_BMODE {
 *****************************************************************************/
 extern struct fts_ts_data *fts_data;
 extern bool fts_fire_spi66;
+int fts_fire_probe_timing(struct spi_device *spi, unsigned int index);
 
 /* communication interface */
 int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen);

@@ -1295,14 +1295,26 @@ static int fts_fwupg_get_fw_file(struct fts_upgrade *upg, bool unblank)
 static struct mtk_chip_config fts_fire_spi_conf;
 static const u32 fts_fire_speeds[] = { 9600000, 4800000, 1000000 };
 
-static void fts_fire_spi_set(struct spi_device *spi, u32 sample, u32 tick, u32 hz)
+static int fts_fire_spi_set(struct spi_device *spi, u32 sample, u32 tick, u32 hz)
 {
     fts_fire_spi_conf.sample_sel = sample;
     fts_fire_spi_conf.tick_delay = tick;
     spi->controller_data = &fts_fire_spi_conf;
     spi->mode = SPI_MODE_3;
     spi->max_speed_hz = hz;
-    spi_setup(spi);
+    return spi_setup(spi);
+}
+
+/* Try the opposite sampling edge first at each supported rate. */
+int fts_fire_probe_timing(struct spi_device *spi, unsigned int index)
+{
+    unsigned int rate = index / 8;
+    unsigned int sample = !(index & 1);
+    unsigned int tick = (index / 2) % 4;
+
+    if (rate >= ARRAY_SIZE(fts_fire_speeds))
+        return -ENOENT;
+    return fts_fire_spi_set(spi, sample, tick, fts_fire_speeds[rate]);
 }
 
 /* the setting fts_fire_rate_test() picked for reads */
