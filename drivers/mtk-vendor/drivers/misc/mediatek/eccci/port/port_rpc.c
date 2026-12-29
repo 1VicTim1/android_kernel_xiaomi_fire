@@ -999,46 +999,14 @@ static void ccci_rpc_work_helper(struct port_t *port, struct rpc_pkt *pkt,
 				clkbuf->CLKBuf_Count = 0xFF;
 				memset(&clkbuf->CLKBuf_Status, 0,
 					sizeof(clkbuf->CLKBuf_Status));
-			} else if (of_find_compatible_node(NULL, NULL, "mediatek,mt6768-clkbuf")) {
-				struct device_node *cnode = of_find_compatible_node(NULL, NULL, "mediatek,mt6768-clkbuf");
-				u32 cfg[7] = {2, 1, 1, 2, 0, 0, 0};
-				of_property_read_u32_array(cnode, "mediatek,clkbuf-config", cfg, 7);
-				clkbuf->CLKBuf_Count = CLKBUF_MAX_COUNT;
-				clkbuf->CLKBuf_Status[0] = cfg[0];
-				clkbuf->CLKBuf_Status[1] = cfg[1];
-				clkbuf->CLKBuf_Status[2] = cfg[2];
-				clkbuf->CLKBuf_Status[3] = cfg[3];
-				clkbuf->CLKBuf_SWCtrl_Status[0] = 1;
-				clkbuf->CLKBuf_SWCtrl_Status[1] = 1;
-				clkbuf->CLKBuf_SWCtrl_Status[2] = 1;
-				clkbuf->CLKBuf_SWCtrl_Status[3] = 1;
-				clkbuf->ClkBuf_Driving[0] = 2;
-				clkbuf->ClkBuf_Driving[1] = 2;
-				clkbuf->ClkBuf_Driving[2] = 2;
-				clkbuf->ClkBuf_Driving[3] = 2;
-				CCCI_NORMAL_LOG(0, RPC, "IPC_RPC_GET_RF_CLK_BUF fire: [%u %u %u %u]\n",
-					cfg[0], cfg[1], cfg[2], cfg[3]);
 			} else if (is_clk_buf_from_pmic()) {
-				unsigned int vals_drv[CLKBUF_MAX_COUNT] = {1, 1, 1, 1};
-				clk_buf_get_swctrl_status(swctrl_status);
-				clk_buf_get_rf_drv_curr(vals_drv);
-				clk_buf_save_afc_val(AfcDac);
 				clkbuf->CLKBuf_Count = CLKBUF_MAX_COUNT;
-				clkbuf->CLKBuf_Status[0] = 2;
-				clkbuf->CLKBuf_Status[1] = 1;
-				clkbuf->CLKBuf_Status[2] = 1;
-				clkbuf->CLKBuf_Status[3] = 2;
-				clkbuf->CLKBuf_SWCtrl_Status[0] = swctrl_status[0];
-				clkbuf->CLKBuf_SWCtrl_Status[1] = swctrl_status[1];
-				clkbuf->CLKBuf_SWCtrl_Status[2] = swctrl_status[2];
-				clkbuf->CLKBuf_SWCtrl_Status[3] = swctrl_status[3];
-				clkbuf->ClkBuf_Driving[0] = vals_drv[0];
-				clkbuf->ClkBuf_Driving[1] = vals_drv[1];
-				clkbuf->ClkBuf_Driving[2] = vals_drv[2];
-				clkbuf->ClkBuf_Driving[3] = vals_drv[3];
-				CCCI_NORMAL_LOG(0, RPC, "PMIC_CLK_BUF: [%d %d %d %d] drv=[%u %u %u %u]\n",
-					swctrl_status[0], swctrl_status[1], swctrl_status[2], swctrl_status[3],
-					vals_drv[0], vals_drv[1], vals_drv[2], vals_drv[3]);
+				memset(&clkbuf->CLKBuf_Status, 0,
+					sizeof(clkbuf->CLKBuf_Status));
+				memset(&clkbuf->CLKBuf_SWCtrl_Status, 0,
+					sizeof(clkbuf->CLKBuf_SWCtrl_Status));
+				memset(&clkbuf->ClkBuf_Driving, 0,
+					sizeof(clkbuf->ClkBuf_Driving));
 			} else {
 				unsigned int vals_drv[CLKBUF_MAX_COUNT] = {
 					2, 2, 2, 2};

@@ -22,8 +22,7 @@ obj-$(CONFIG_FIRE_SPI_MT65XX_VENDOR) += drivers/spi/
 obj-$(CONFIG_FIRE_I2C_MT65XX_VENDOR) += drivers/i2c/
 obj-$(CONFIG_FIRE_MTK_CCCI) += drivers/misc/mediatek/ccci_util/
 obj-$(CONFIG_FIRE_MTK_CCCI) += drivers/misc/mediatek/ccmni/
-obj-$(CONFIG_FIRE_MTK_CCCI) += drivers/misc/mediatek/eccci/ \
-	drivers/misc/mediatek/clkbuf/
+obj-$(CONFIG_FIRE_MTK_CCCI) += drivers/misc/mediatek/eccci/
 obj-$(CONFIG_FIRE_MTK_CONN) += drivers/misc/mediatek/btif/
 obj-$(CONFIG_FIRE_MTK_CONN) += drivers/misc/mediatek/conn_md/
 obj-$(CONFIG_FIRE_MTK_CONN) += drivers/misc/mediatek/connectivity/
