@@ -197,4 +197,30 @@ config FIRE_MTK_KPD
 	  Vendor keypad driver for the "mediatek,kp" node of the stock DT;
 	  volume up on fire is a keypad key.
 
+config FIRE_MTK_SOUND
+	bool "Xiaomi fire MT6768 audio and headset detection"
+	depends on ARCH_MEDIATEK && SND_SOC=y && I2C=y && INPUT=y && MFD_MT6397=y
+	select SND_SOC_MEDIATEK
+	select SND_SOC_MTK_BTCVSD
+	select SND_SOC_MT6358
+	select REGMAP_I2C
+
+config SND_SOC_MTK_SMART_PHONE
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_MTK_SRAM
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_MT6768
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_MT6768_MT6358
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_AW87XXX
+	def_bool FIRE_MTK_SOUND
+
+config SND_SOC_SIA8152S
+	def_bool FIRE_MTK_SOUND
+
 endmenu

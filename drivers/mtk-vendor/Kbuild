@@ -26,3 +26,7 @@ obj-$(CONFIG_FIRE_MTK_CONN) += drivers/misc/mediatek/btif/
 obj-$(CONFIG_FIRE_MTK_CONN) += drivers/misc/mediatek/conn_md/
 obj-$(CONFIG_FIRE_MTK_CONN) += drivers/misc/mediatek/connectivity/
 obj-$(CONFIG_FIRE_MTK_CONN) += vendor/mediatek/kernel_modules/connectivity/
+obj-$(CONFIG_FIRE_MTK_SOUND) += sound/soc/mediatek/mt6768/
+obj-$(CONFIG_FIRE_MTK_SOUND) += sound/soc/codecs/aw87xxx/
+obj-$(CONFIG_FIRE_MTK_SOUND) += sound/soc/codecs/sipa/
+obj-$(CONFIG_FIRE_MTK_SOUND) += sound/soc/mediatek/common/
