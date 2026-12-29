@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-2.0
+# External modules only. No changes to the common kernel configuration.
+soc := drivers/mtk-vendor/sound/soc
+mt := $(soc)/mediatek
+ccflags-y += -I$(src)/drivers/mtk-vendor/include -I$(src)/include -I$(src)/$(mt)/common -I$(src)/sound/soc/mediatek/common
+ccflags-y += -DCONFIG_EINT_MTK=1 -DCONFIG_FIRE_MTK_SOUND=1
+ccflags-y += -DCONFIG_SND_SOC_MTK_SMART_PHONE=1 -DCONFIG_SND_SOC_MTK_SRAM=1
+ccflags-y += -DCONFIG_SND_SOC_MTK_BTCVSD=1 -DCONFIG_SND_SOC_SIA8152S=1
+ccflags-y += -DCONFIG_SND_SOC_AW87XXX=1 -DCONFIG_SND_SOC_MT6768=1
+
+obj-m += fire-clk.o
+fire-clk-y := $(addprefix drivers/clk/mediatek/,clk-mtk.o clk-pll.o clk-gate.o clk-apmixed.o clk-cpumux.o reset.o clk-mux.o clk-mt6768.o)
+obj-m += $(addprefix drivers/clk/mediatek/clk-mt6768-,apmixedsys.o pericfg.o mcu.o mfg.o audio.o cam.o img.o mipi.o mm.o vdec.o venc.o)
+obj-m += fire-pinctrl.o
+fire-pinctrl-y := $(addprefix drivers/pinctrl/mediatek/,mtk-eint.o pinctrl-mtk-common-v2.o pinctrl-paris.o pinctrl-mt6768.o)
+obj-m += drivers/soc/mediatek/mtk-infracfg.o drivers/mtk-vendor/drivers/soc/mediatek/mtk-scpsys.o drivers/mtk-vendor/drivers/soc/mediatek/mtk-scpsys-mt6768.o
+obj-m += drivers/soc/mediatek/mtk-pmic-wrap.o drivers/regulator/mt6358-regulator.o
+obj-m += drivers/mmc/host/mtk-sd.o drivers/watchdog/mtk_wdt.o drivers/tty/serial/8250/8250_mtk.o
+obj-m += mt6397.o
+mt6397-y := drivers/mfd/mt6397-core.o drivers/mfd/mt6397-irq.o drivers/mfd/mt6358-irq.o
+
+obj-m += drivers/mtk-vendor/fire_accdet.o sound/soc/codecs/mt6358.o sound/soc/mediatek/common/mtk-btcvsd.o
+obj-m += fire-afe.o fire-aw87xxx.o fire-sipa.o fire-sipa-tuning.o
+obj-m += $(mt)/common/mtk-sp-spk-amp.o $(mt)/mt6768/mt6768-mt6358.o
+fire-afe-y := $(addprefix $(mt)/common/,mtk-afe-platform-driver.o mtk-afe-fe-dai.o mtk-sram-manager.o mtk-afe-debug.o mtk-sp-pcm-ops.o mtk-afe-mmap.o)
+fire-afe-y += $(addprefix $(mt)/mt6768/,mt6768-afe-pcm.o mt6768-afe-clk.o mt6768-afe-gpio.o mt6768-dai-adda.o mt6768-afe-control.o mt6768-dai-i2s.o mt6768-dai-hw-gain.o mt6768-dai-pcm.o mt6768-dai-hostless.o mt6768-misc-control.o)
+fire-aw87xxx-y := $(addprefix $(soc)/codecs/aw87xxx/,aw87xxx.o aw87xxx_device.o aw87xxx_monitor.o aw87xxx_bin_parse.o aw87xxx_dsp.o aw87xxx_acf_bin.o)
+fire-sipa-y := $(addprefix $(soc)/codecs/sipa/,sipa.o sipa_regmap.o sipa_aux_dev_if.o sipa_91xx.o sipa_parameter.o)
+fire-sipa-tuning-y := $(addprefix $(soc)/codecs/sipa/,sipa_tuning_misc.o sipa_tuning_if.o)
+
+obj-m += drivers/mtk-vendor/fire/fire_scpsys_clk.o
+obj-m += drivers/mtk-vendor/fire/fire_cpufreq.o drivers/mtk-vendor/fire/fire_board_thermal.o
+obj-m += drivers/mtk-vendor/fire/fire_charger.o drivers/mtk-vendor/fire/fire_battery.o drivers/mtk-vendor/fire/fire_gauge.o
+obj-m += drivers/iio/adc/mt6359-auxadc.o drivers/iio/adc/mt6577_auxadc.o
+obj-m += drivers/mtk-vendor/drivers/i2c/i2c-mt65xx.o
+obj-m += fire-cqhci.o
+fire-cqhci-y := drivers/mmc/host/cqhci-core.o
+fire-cqhci-$(CONFIG_MMC_CRYPTO) += drivers/mmc/host/cqhci-crypto.o
+CFLAGS_drivers/mtk-vendor/fire/fire_charger.o += -DCONFIG_FIRE_CHARGER_MODULE=1
+CFLAGS_drivers/mtk-vendor/fire/fire_battery.o += -DCONFIG_FIRE_CHARGER_MODULE=1
+
+gpu := drivers/mtk-vendor/drivers/gpu/mediatek
+freq := $(gpu)/gpufreq/v2_legacy
+obj-m += fire-gpu-hal.o fire-gpufreq.o fire-gpufreq-mt6768.o
+fire-gpu-hal-y := $(gpu)/hal/mtk_gpu_utility.o
+fire-gpufreq-y := $(addprefix $(freq)/,gpufreq_v2_legacy.o gpufreq_history_legacy.o gpufreq_debug_legacy.o)
+fire-gpufreq-mt6768-y := $(addprefix $(freq)/,gpufreq_history_mt6768.o gpuppm_legacy.o gpufreq_mt6768.o)
+gpu-flags := -DCONFIG_GPU_MT6768 -DCONFIG_MTK_GPU_MT6768_SUPPORT_MODULE=1 \
+	-DCONFIG_MTK_GPU_SUPPORT_MODULE=1 -DCONFIG_MTK_GPUFREQ_V2=1 \
+	-DCONFIG_MTK_GPU_COMMON_DVFS_SUPPORT=1 -DCONFIG_MTK_GPU_LEGACY=1 \
+	-I$(src)/$(freq)/include -I$(src)/$(gpu)/ged/include -I$(src)/$(gpu)/gpueb/include \
+	-I$(src)/$(gpu) -I$(src)/$(gpu)/gpufreq -I$(src)/$(gpu)/mt-plat \
+	-I$(src)/drivers/mtk-vendor/drivers/misc/mediatek/include/mt-plat \
+	-I$(src)/drivers/mtk-vendor/drivers/misc/mediatek/include
+$(foreach file,$(fire-gpu-hal-y) $(fire-gpufreq-y) $(fire-gpufreq-mt6768-y),$(eval CFLAGS_$(file) += $(gpu-flags)))
