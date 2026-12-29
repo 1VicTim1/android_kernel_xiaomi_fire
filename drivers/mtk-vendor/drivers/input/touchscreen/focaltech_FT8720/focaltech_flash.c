@@ -1062,11 +1062,16 @@ static void fts_fwrecover_work(struct work_struct *work)
     /* Take an independent reference across the nested download helpers. */
     disable_irq(ts->irq);
     ret = fts_read_reg(0xD0, &state);
-    if (ret < 0 || state != upg->setting_nf->upgsts_boot)
+    if (ret < 0 || state != upg->setting_nf->upgsts_boot) {
+        dev_info_ratelimited(ts->dev, "fire-fts: recovery skipped, D0=%02x ret=%d\n",
+                             state, ret);
         goto out;
+    }
     ret = fts_check_bootid();
-    if (ret < 0)
+    if (ret < 0) {
+        dev_info_ratelimited(ts->dev, "fire-fts: recovery boot ID error %d\n", ret);
         goto out;
+    }
 
     ret = fts_fw_resume(false, FW_AUTO);
     if (!ret)
@@ -1231,6 +1236,8 @@ static int fts_fwupg_get_fw_file(struct fts_upgrade *upg)
                 break;
         }
         if (ret != 0) {
+            dev_err(upg->ts_data->dev, "fire-fts: request %s.bin failed: %d, fallback %u bytes\n",
+                    fts_fw_name(), ret, (unsigned int)upg->module_info->fw_len);
             get_fw_i_flag = true;
         }
     } else {
@@ -1363,6 +1370,9 @@ static void fts_fwupg_work(struct work_struct *work)
         return ;
     }
     
+    dev_info(upg->ts_data->dev, "fire-fts: firmware %s, %u bytes\n",
+             upg->fw_from_request ? fts_fw_name() : "built-in", upg->fw_length);
+
     /* Keep an independent IRQ reference across the entire SPI sweep.
      * Each download attempt toggles the driver's own IRQ flag. */
     disable_irq(upg->ts_data->irq);
