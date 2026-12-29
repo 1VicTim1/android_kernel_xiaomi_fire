@@ -34,6 +34,7 @@
 *****************************************************************************/
 #include <linux/vmalloc.h>
 #include <linux/init.h>
+#include <linux/of_graph.h>
 #include <linux/platform_data/spi-mt65xx.h>
 #include "focaltech_core.h"
 #include "focaltech_flash.h"
@@ -50,9 +51,37 @@
  * the vendor mtk_panel_ext): 0b has an FT8720, 0c an FT8725 and 0d an
  * FT8725 rev 2. Use the panel LK reports on the command line.
  */
+/* Only the remote endpoint selected by LK identifies the fitted panel. */
+static bool fts_fire_panel_0d(void)
+{
+    struct device_node *panel, *dsi, *ep, *remote;
+    bool active = false;
+
+    for_each_compatible_node(panel, NULL, "csot,dsi_panel_m19a_42_03_0d_dsc_vdo") {
+        dsi = of_get_parent(panel);
+        if (!dsi)
+            continue;
+        ep = of_graph_get_next_endpoint(dsi, NULL);
+        of_node_put(dsi);
+        if (!ep)
+            continue;
+        remote = of_graph_get_remote_port_parent(ep);
+        active = remote == panel;
+        of_node_put(remote);
+        of_node_put(ep);
+        if (active) {
+            of_node_put(panel);
+            break;
+        }
+    }
+    return active;
+}
+
 static const char *fts_fw_name(void)
 {
-    if (strstr(saved_command_line, "dsi_panel_m19a_42_03_0d"))
+    if (fts_fire_panel_0d() ||
+        strstr(saved_command_line, "m19a_42_03_0d") ||
+        strstr(saved_command_line, "m19a-42-03-0d"))
         return "focaltech_8725_2_fw";
     if (strstr(saved_command_line, "dsi_panel_m19a_42_03_0c"))
         return "focaltech_8725_fw";
@@ -992,6 +1021,7 @@ static int fts_fw_resume(bool need_reset, enum FW_TYPE fw_type)
     }
     if (ret < 0) {
         FTS_ERROR("fw resume download failed");
+        goto _release_firmware;
     }
 
     ret = fts_read_reg(FTS_REG_FACTORY_MODE_DETACH_FLAG, &detach_flag);
@@ -1188,8 +1218,15 @@ static int fts_fwupg_get_fw_file(struct fts_upgrade *upg)
     }
 
     if (FTS_FW_REQUEST_SUPPORT) {
-        msleep(500);
-        ret = fts_get_fw_file_via_request_firmware(upg);
+        /* Recovery can publish the vendor firmware after SPI probe. */
+        int attempt;
+
+        for (attempt = 0; attempt < 6; attempt++) {
+            msleep(500);
+            ret = fts_get_fw_file_via_request_firmware(upg);
+            if (ret != -ENOENT && ret != -EAGAIN)
+                break;
+        }
         if (ret != 0) {
             get_fw_i_flag = true;
         }
@@ -1263,7 +1300,9 @@ static int fts_fire_download(struct spi_device *spi, const u8 *buf, u32 len,
 static void fts_fire_rate_test(struct spi_device *spi)
 {
     u32 sp, sample, tick, i, ok, best_ok = 0;
-    u32 best_s = 0, best_t = 0, best_hz = fts_fire_speeds[0];
+    u32 best_s = fts_fire_spi_conf.sample_sel;
+    u32 best_t = fts_fire_spi_conf.tick_delay;
+    u32 best_hz = spi->max_speed_hz;
     u8 val;
 
     for (sp = 0; sp < ARRAY_SIZE(fts_fire_speeds); sp++)
@@ -1321,16 +1360,20 @@ static void fts_fwupg_work(struct work_struct *work)
         return ;
     }
     
-    fts_irq_disable();
+    /* Keep an independent IRQ reference across the entire SPI sweep.
+     * Each download attempt toggles the driver's own IRQ flag. */
+    disable_irq(upg->ts_data->irq);
     ret = fts_fire_download(upg->ts_data->spi, upg->fw, upg->fw_length,
                             true);
-    if (ret >= 0)
+    if (ret >= 0) {
+        msleep(50);
         fts_fire_rate_test(upg->ts_data->spi);
-    fts_irq_enable();
+        ret = fts_wait_tp_to_valid();
+    }
+    enable_irq(upg->ts_data->irq);
     if (ret < 0) {
         FTS_ERROR("fw auto download failed");
     } else {
-        msleep(50);
         ret = fts_read_reg(FTS_REG_CHIP_ID, &chip_id);
         FTS_INFO("read chip id:0x%02x", chip_id);
         ret = fts_read_reg(FTS_REG_FW_VER, &fw_version);

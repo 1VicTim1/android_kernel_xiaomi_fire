@@ -185,7 +185,7 @@ int fts_wait_tp_to_valid(void)
 
     do {
         ret = fts_read_reg(FTS_REG_CHIP_ID, &idh);
-        if ((idh == chip_idh) || (fts_check_cid(ts_data, idh) == 0)) {
+        if (ret >= 0 && ((idh == chip_idh) || (fts_check_cid(ts_data, idh) == 0))) {
             FTS_INFO("TP Ready,Device ID:0x%02x", idh);
             return 0;
         } else
@@ -1697,7 +1697,9 @@ static int fb_notifier_callback(struct notifier_block *self,
          * driver did with fts_fwresume_work() + fts_resume().
          */
         if (event == MTK_DISP_EVENT_BLANK) {
-            fts_fwresume_work();
+            /* The proximity path retains the panel and live touch FW. */
+            if (!READ_ONCE(fts_4n_proximity_status))
+                fts_fwresume_work();
             queue_work(fts_data->ts_workqueue, &fts_data->resume_work);
         }
         break;
