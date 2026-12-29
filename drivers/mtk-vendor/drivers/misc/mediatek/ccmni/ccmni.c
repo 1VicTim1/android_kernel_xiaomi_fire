@@ -1228,6 +1228,7 @@ static u32 ccmni_get_capability_from_dts_node(unsigned int hw_type)
 		node = of_find_compatible_node(NULL, NULL, "mediatek,dpmaif");
 		if (node) {
 			ret = of_property_read_u32(node, "mediatek,dpmaif-cap", &capability);
+			of_node_put(node);
 			if (ret < 0) {
 				pr_info("cannot find dpmaif-cap in dts node\n");
 				return -1;
@@ -1239,10 +1240,21 @@ static u32 ccmni_get_capability_from_dts_node(unsigned int hw_type)
 		node = of_find_compatible_node(NULL, NULL, "mediatek,ccci_cldma");
 		if (node) {
 			ret = of_property_read_u32(node, "mediatek,cldma-capability", &capability);
-			if (ret < 0) {
-				pr_info("cannot find cldma-cap in dts node\n");
+			of_node_put(node);
+			if (ret < 0 && ret != -EINVAL)
 				return -1;
-			}
+			if (!ret)
+				return capability;
+		}
+		/* md_sys1_platform reads the capability from mddriver. */
+		node = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
+		if (node) {
+			ret = of_property_read_u32(node, "mediatek,cldma-capability",
+						   &capability);
+			of_node_put(node);
+			if (ret)
+				return -1;
+			pr_info("ccmni: using mddriver CLDMA capability %#x\n", capability);
 			return capability;
 		}
 	}
@@ -1258,10 +1270,20 @@ static u32 ccmni_get_capability_from_dts(void)
 	node = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
 	if (node) {
 		ret = of_property_read_u32(node, "mediatek,mdhif-type", &hw_type);
-		if (ret < 0) {
-			pr_info("cannot find mdhif-type in dts file\n");
-			return -1;
+		if (ret == -EINVAL) {
+			u32 gen;
+
+			/* Match the legacy fallback in modem_sys1.c. */
+			ret = of_property_read_u32(node, "mediatek,md-generation", &gen);
+			if (!ret && gen) {
+				hw_type = gen < 6295 ? CLDMA_DRIVER : DPMAIF_DRIVER;
+				pr_info("ccmni: MD generation %u selected HIF %#x\n",
+					gen, hw_type);
+			}
 		}
+		of_node_put(node);
+		if (ret || !hw_type)
+			return -1;
 		return ccmni_get_capability_from_dts_node(hw_type);
 	}
 	pr_info("cannot find mddriver\n");
