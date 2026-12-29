@@ -207,6 +207,7 @@ struct fts_ts_data {
 #endif
     bool suspended;
     bool fw_loading;
+    bool fire_shifted_rx;
     bool irq_disabled;
     bool power_disabled;
     bool glove_mode;
@@ -294,6 +295,7 @@ extern bool fts_fire_spi66;
 int fts_fire_probe_timing(struct spi_device *spi, unsigned int index);
 
 /* communication interface */
+int fts_read_chip_id_raw(u8 *value);
 int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen);
 int fts_read_reg(u8 addr, u8 *value);
 int fts_write(u8 *writebuf, u32 writelen);

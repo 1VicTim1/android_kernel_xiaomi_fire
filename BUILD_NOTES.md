@@ -141,3 +141,30 @@ passed for normal ID, no response, fixed mode, exhausted search and recovery.
 Full image and hardware remain untested. Watch for "shifted boot ID",
 "boot ID 8725 recovered", "boot download 0", "boot validation 0".
 Repeat cold boots on 0d and regression-test 0c and idle separately.
+
+## FT8725 firmware transfer after successful probe
+
+The supplied recovery log (ce53d317534a, boot_a header v3) shows timing
+20 (1 MHz, sample 1, tick 2) recovering ID 8725 at 7.096 s. The driver
+then read focaltech_8725_2_fw.bin (270336 bytes). Both 24-setting sweeps
+failed. 138 ECC completion reads failed after retries. The Android boot
+console was absent. This log does not diagnose Android adbd or idle stalls.
+
+For FT8725 identified through the shifted-ID fallback, first try the
+successful probe timing for firmware. After normal CRC retries fail, try
+one bit earlier using the actual last dummy bit and both received CRC
+bytes. Reject a bad CRC. Rate calibration still uses native frames.
+A doubled firmware ECC may pass the transport CRC. Recalculate on the
+IC up to eight more times and require exact equality to the host ECC.
+
+The driver check passed with Android prebuilts. In a host harness the
+driver routines recovered 0e4ba68e, 4a41fa and the 92-byte shifted EF
+report with the leading bit set. The previous dummy byte was absent from
+the log, so this bit is an assumption to verify on hardware. Tests also
+covered bad CRC, wrong leading bit, SPI/status errors and persistent ECC
+mismatch. No full boot image or hardware run was performed here.
+
+Use the ROM bootimage target with default cmdline. Do not use the v2
+recovery ZIPs on a v3 image. Look for fire-fts: early RX (leading and
+crc), boot download 0 and boot validation 0. Check touch events after
+cold boot and after repeated idle and display power cycles separately.

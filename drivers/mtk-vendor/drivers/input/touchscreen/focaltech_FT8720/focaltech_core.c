@@ -446,6 +446,8 @@ static int fts_fire_retry_boot_id(struct fts_ts_data *ts)
         if (fts_get_chip_types(ts, id[0], id[1], INVALID))
             continue;
 
+        /* Only enable RX fallback after native CRC and ID validation. */
+        ts->fire_shifted_rx = id[0] == 0x87 && id[1] == 0x25;
         dev_info(ts->dev, "fire-fts: boot ID %02x%02x recovered at %u Hz, timing %d\n",
                  id[0], id[1], spi->max_speed_hz, i);
         return 0;

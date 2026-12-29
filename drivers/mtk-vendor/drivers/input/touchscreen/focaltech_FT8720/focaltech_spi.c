@@ -158,6 +158,22 @@ static int rdata_check(u8 *rdata, u32 rlen)
     return 0;
 }
 
+/*
+ * On affected FT8725 units the RX frame can start in the low bit of
+ * the last dummy byte. Shift the whole received frame including CRC.
+ * Never infer the missing bit from the expected response. The caller
+ * has already checked SPI status and exhausted ordinary CRC retries.
+ */
+static int fts_fire_check_early_rx(u8 *frame, u32 len, u8 dummy)
+{
+    u32 i;
+
+    for (i = len - 1; i > 0; i--)
+        frame[i] = (frame[i] >> 1) | (frame[i - 1] << 7);
+    frame[0] = (frame[0] >> 1) | (dummy << 7);
+    return rdata_check(frame, len);
+}
+
 int fts_write(u8 *writebuf, u32 writelen)
 {
     int ret = 0;
@@ -249,7 +265,8 @@ int fts_write_reg(u8 addr, u8 value)
     return fts_write(writebuf, 2);
 }
 
-int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
+static int fts_spi_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen,
+                        bool allow_early_rx)
 {
     int ret = 0;
     int i = 0;
@@ -308,6 +325,16 @@ int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
             /* crc check */
             if (ctrl & DATA_CRC_EN) {
                 ret = rdata_check(&rxbuf[dp], txlen - dp);
+                if (ret && allow_early_rx && ts_data->fire_shifted_rx &&
+                    i == SPI_RETRY_NUMBER - 1) {
+                    ret = fts_fire_check_early_rx(rxbuf + dp, txlen - dp,
+                                                  rxbuf[dp - 1]);
+                    if (!ret)
+                        memcpy(data, rxbuf + dp, datalen);
+                    dev_info_ratelimited(ts_data->dev,
+                        "fire-fts: early RX %02x leading=%u crc=%d\n",
+                        cmd[0], rxbuf[dp - 1] & 1, ret);
+                }
                 if (ret < 0) {
                     failure = "crc";
                     FTS_DEBUG("data read(addr:%x) crc abnormal,retry:%d",
@@ -348,6 +375,19 @@ err_read:
     udelay(CS_HIGH_DELAY);
     mutex_unlock(&ts_data->bus_lock);
     return ret;
+}
+
+int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
+{
+    return fts_spi_read(cmd, cmdlen, data, datalen, true);
+}
+
+/* Score only unmodified frames during the SPI timing sweep. */
+int fts_read_chip_id_raw(u8 *value)
+{
+    u8 addr = FTS_REG_CHIP_ID;
+
+    return fts_spi_read(&addr, 1, value, 1, false);
 }
 
 int fts_read_reg(u8 addr, u8 *value)

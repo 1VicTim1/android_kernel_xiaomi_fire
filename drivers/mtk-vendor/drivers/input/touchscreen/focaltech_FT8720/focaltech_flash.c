@@ -554,6 +554,23 @@ static int fts_ecc_check(const u8 *buf, u32 len, u32 ecc_saddr)
             return ret;
         }
 
+        /*
+         * Even a shifted reply can have a valid transport CRC (e.g.
+         * 17bd 4f46 -> 2f7a 9e8c). Request fresh measurements; never
+         * adjust the reported ECC or accept a mismatch.
+         */
+        if (upg->ts_data->fire_shifted_rx && ecc_in_tp != ecc_in_host &&
+            ecc_in_tp == (u16)(ecc_in_host << 1)) {
+            int retry;
+
+            for (retry = 0; retry < 8; retry++) {
+                ret = fts_ecc_cal_tp(ecc_saddr + offset, packet_length, &ecc_in_tp);
+                if (ret < 0)
+                    return ret;
+                if (ecc_in_tp != (u16)(ecc_in_host << 1))
+                    break;
+            }
+        }
         FTS_DEBUG("ecc in tp:%04x,host:%04x,i:%d", ecc_in_tp, ecc_in_host, i);
         if (ecc_in_tp != ecc_in_host) {
             FTS_ERROR("ecc_in_tp(%x) != ecc_in_host(%x), ecc check fail",
@@ -1359,7 +1376,7 @@ static void fts_fire_rate_test(struct spi_device *spi)
     for (tick = 0; tick < 4; tick++) {
         fts_fire_spi_set(spi, sample, tick, fts_fire_speeds[sp]);
         for (i = 0, ok = 0; i < 50; i++)
-            if (!fts_read_reg(FTS_REG_CHIP_ID, &val) && val == 0x87)
+            if (!fts_read_chip_id_raw(&val) && val == 0x87)
                 ok++;
         pr_err("fts-rate sample%u tick%u %ukHz ok=%u/50\n", sample, tick,
                fts_fire_speeds[sp] / 1000, ok);
@@ -1408,9 +1425,11 @@ static void fts_fire_boot_firmware(struct fts_upgrade *upg, bool unblank)
     /* Keep an independent IRQ reference across the entire SPI sweep.
      * Each download attempt toggles the driver's own IRQ flag. */
     disable_irq(upg->ts_data->irq);
-    if (fts_fire_spi66)
+    /* Keep the timing that identified this IC for the first download. */
+    ret = -EIO;
+    if (fts_fire_spi66 || upg->ts_data->fire_shifted_rx)
         ret = fts_fw_download(upg->fw, upg->fw_length, true);
-    else
+    if (ret < 0 && !fts_fire_spi66)
         ret = fts_fire_download(upg->ts_data->spi, upg->fw, upg->fw_length,
                                 true);
     dev_info(upg->ts_data->dev, "fire-fts: boot download %d\n", ret);
