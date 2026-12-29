@@ -2,7 +2,7 @@
 
 Base: GitLab gadgetn1k/android-kernel-xiaomi-fire-6-12 main 760867cb7.
 The WIP commit reports dead touch at boot. Earlier idle failures are a
-separate symptom. No device log or hardware validation is available here.
+separate symptom. See the expdb findings below. The new probe fallback still needs hardware testing.
 
 ## Reference
 
@@ -16,10 +16,41 @@ The FTS recovery worker checks D0 and boot ID before reload in both trees.
 The read retry count (3) and delay (150 us) agree. This comparison does
 not establish runtime pin state, panel selection or clock on a given phone.
 
+## Recommended build for touch testing
+
+Use the same ROM and device configuration as the last bootable build.
+Build only the boot image if the matching Android tree is available.
+From the ROM root the checkout belongs at kernel/xiaomi/fire. Set these
+in the active device BoardConfig for the monolithic build:
+
+    TARGET_KERNEL_SOURCE := kernel/xiaomi/fire
+    TARGET_KERNEL_CONFIG := gki_defconfig fire_6_12.config
+    BOARD_KERNEL_IMAGE_NAME := Image.lz4
+
+The .config name is a tracked symlink to fire_6_12.fragment for Lineage
+kernel.mk versions that filter fragments by extension. Check the source
+build is selected and no prebuilt override is active. After the usual
+envsetup and lunch, run `m bootimage`. Check the generated kernel .config
+for the same options as the standalone build. Retain the matching DTB,
+DTBO, ramdisk, vendor firmware and signing configuration. The device tree
+is external and this ROM target was not built in this workspace.
+
+For a fast standalone check from the kernel root use:
+
+    JOBS=4 ./scripts/build-fire.sh check
+    JOBS=4 ./scripts/build-fire.sh image
+
+Use FIRE_OUT to select a dedicated output directory (default ../out-fire-6.12).
+The image target produces arch/arm64/boot/Image.lz4 under that directory.
+It must be packaged into a matching boot.img before use. Do not write
+Image.lz4 directly to boot. Start with no extra FireTouch cmdline switches.
+The fixed spi66 test bypasses the new fallback.
+
 ## Build check
 
 Use an arm64 kernel build environment with LLVM 19, Rust, bindgen, lld,
-flex, bison, libelf and OpenSSL development headers. In this workspace
+flex, bison, lz4, libelf and OpenSSL development headers. The driver check
+used Clang 19.1.7, rustc 1.85.1 with rust-src and bindgen 0.71.1. In this workspace
 source /workspace/env.sh first. From the repository root run
 
     export ARCH=arm64 LLVM=1 LLVM_IAS=1
