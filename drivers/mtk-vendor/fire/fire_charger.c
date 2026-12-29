@@ -16,6 +16,7 @@
 #include <linux/pm_wakeup.h>
 #include <linux/suspend.h>
 #include <linux/regmap.h>
+#include <linux/spinlock.h>
 #include <linux/workqueue.h>
 
 #include "fire_charger.h"
@@ -66,12 +67,32 @@ static struct {
 	bool ready;
 } fire_chg;
 
+/* Publish a whole sample without holding a lock across I2C transfers. */
+static DEFINE_SPINLOCK(fire_sample_lock);
+
 int fire_charger_get(struct fire_charger_state *st)
 {
-	if (!READ_ONCE(fire_chg.ready))
-		return -ENODEV;
-	*st = fire_chg.st;
-	return 0;
+	int ret = 0;
+
+	spin_lock(&fire_sample_lock);
+	if (fire_chg.ready)
+		*st = fire_chg.st;
+	else
+		ret = -ENODEV;
+	spin_unlock(&fire_sample_lock);
+	return ret;
+}
+
+static void fire_chg_dump_regs(void)
+{
+	/* Avoid reading all 21 registers when pr_debug compiles out. */
+#if defined(DEBUG) || defined(CONFIG_DYNAMIC_DEBUG) || \
+	(defined(CONFIG_DYNAMIC_DEBUG_CORE) && defined(DYNAMIC_DEBUG_MODULE))
+	u8 regs[REG14 + 1];
+
+	if (!regmap_bulk_read(fire_chg.map, 0, regs, sizeof(regs)))
+		pr_debug("fire-charger: regs %*ph\n", (int)sizeof(regs), regs);
+#endif
 }
 
 static void fire_chg_update(void)
@@ -121,17 +142,16 @@ static void fire_chg_update(void)
 
 	if (st.online != fire_chg.st.online || st.chrg_stat != fire_chg.st.chrg_stat ||
 	    time_after(jiffies, fire_chg.next_dump)) {
-		u8 regs[REG14 + 1];
-
 		pr_info("fire-charger: online %d type %u stat %u vbus %d mV ichg %d mA fault %#x\n",
 			st.online, st.vbus_type, st.chrg_stat, st.vbus_mv,
 			st.ichg_ma, st.faults);
-		if (!regmap_bulk_read(fire_chg.map, 0, regs, sizeof(regs)))
-			pr_debug("fire-charger: regs %*ph\n", (int)sizeof(regs), regs);
+		fire_chg_dump_regs();
 		fire_chg.next_dump = jiffies + 60 * HZ;
 	}
+	spin_lock(&fire_sample_lock);
 	fire_chg.st = st;
-	WRITE_ONCE(fire_chg.ready, true);
+	fire_chg.ready = true;
+	spin_unlock(&fire_sample_lock);
 }
 
 static void fire_chg_work(struct work_struct *work)
