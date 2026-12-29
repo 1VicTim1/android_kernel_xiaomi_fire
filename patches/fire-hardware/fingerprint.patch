@@ -1,0 +1,149 @@
+diff --git a/aidl/fingerprint/Fingerprint.cpp b/aidl/fingerprint/Fingerprint.cpp
+index cf98a29..8135fa6 100644
+--- a/aidl/fingerprint/Fingerprint.cpp
++++ b/aidl/fingerprint/Fingerprint.cpp
+@@ -45,39 +45,7 @@ static Fingerprint* sInstance;
+ Fingerprint::Fingerprint(std::shared_ptr<FingerprintConfig> config) : mConfig(std::move(config)) {
+     sInstance = this;  // keep track of the most recent instance
+ 
+-    if (mDevice) {
+-        ALOGI("fingerprint HAL already opened");
+-    } else {
+-        for (auto& [module] : kModules) {
+-            std::string class_name;
+-            std::string class_module_id;
+-
+-            auto parts = ::android::base::Split(module, ":");
+-
+-            if (parts.size() == 2) {
+-                class_name = parts[0];
+-                class_module_id = parts[1];
+-            } else {
+-                class_name = module;
+-                class_module_id = FINGERPRINT_HARDWARE_MODULE_ID;
+-            }
+-
+-            mDevice = openFingerprintHal(class_name.c_str(), class_module_id.c_str());
+-            if (!mDevice) {
+-                ALOGE("Can't open HAL module, class: %s, module_id: %s", class_name.c_str(),
+-                      class_module_id.c_str());
+-                continue;
+-            }
+-            ALOGI("Opened fingerprint HAL, class: %s, module_id: %s", class_name.c_str(),
+-                  class_module_id.c_str());
+-            SetProperty("persist.vendor.sys.fp.vendor", class_name);
+-            break;
+-        }
+-        if (!mDevice) {
+-            ALOGE("Can't open any fingerprint HAL module");
+-            SetProperty("persist.vendor.sys.fp.vendor", "none");
+-        }
+-    }
++    openSensor();
+ 
+     std::string sensorTypeProp = mConfig->get<std::string>("type");
+     if (sensorTypeProp == "udfps" || sensorTypeProp == "udfps_optical") {
+@@ -113,6 +81,42 @@ Fingerprint::Fingerprint(std::shared_ptr<FingerprintConfig> config) : mConfig(st
+     ALOGI("sensorTypeProp: %s", sensorTypeProp.c_str());
+ }
+ 
++void Fingerprint::openSensor() {
++    if (mDevice) {
++        ALOGI("fingerprint HAL already opened");
++    } else {
++        for (auto& [module] : kModules) {
++            std::string class_name;
++            std::string class_module_id;
++
++            auto parts = ::android::base::Split(module, ":");
++
++            if (parts.size() == 2) {
++                class_name = parts[0];
++                class_module_id = parts[1];
++            } else {
++                class_name = module;
++                class_module_id = FINGERPRINT_HARDWARE_MODULE_ID;
++            }
++
++            mDevice = openFingerprintHal(class_name.c_str(), class_module_id.c_str());
++            if (!mDevice) {
++                ALOGE("Can't open HAL module, class: %s, module_id: %s", class_name.c_str(),
++                      class_module_id.c_str());
++                continue;
++            }
++            ALOGI("Opened fingerprint HAL, class: %s, module_id: %s", class_name.c_str(),
++                  class_module_id.c_str());
++            SetProperty("persist.vendor.sys.fp.vendor", class_name);
++            break;
++        }
++        if (!mDevice) {
++            ALOGE("Can't open any fingerprint HAL module");
++            SetProperty("persist.vendor.sys.fp.vendor", "none");
++        }
++    }
++}
++
+ Fingerprint::~Fingerprint() {
+     ALOGV("~Fingerprint()");
+     if (mUdfpsHandler) {
+@@ -146,7 +150,7 @@ fingerprint_device_t* Fingerprint::openFingerprintHal(const char* class_name,
+     }
+ 
+     auto module = reinterpret_cast<const fingerprint_module_t*>(hw_mdl);
+-    if (!module->common.methods->open) {
++    if (!module->common.methods || !module->common.methods->open) {
+         ALOGE("No valid open method");
+         return nullptr;
+     }
+@@ -158,7 +162,9 @@ fingerprint_device_t* Fingerprint::openFingerprintHal(const char* class_name,
+     }
+ 
+     auto fp_device = reinterpret_cast<fingerprint_device_t*>(device);
+-    if (fp_device->set_notify(fp_device, Fingerprint::notify) != 0) {
++    if (!fp_device || !fp_device->set_notify ||
++        fp_device->set_notify(fp_device, Fingerprint::notify) != 0) {
++        if (device && device->close) device->close(device);
+         ALOGE("Can't register fingerprint module callback");
+         return nullptr;
+     }
+@@ -244,6 +250,15 @@ ndk::ScopedAStatus Fingerprint::createSession(int32_t /*sensorId*/, int32_t user
+                                               std::shared_ptr<ISession>* out) {
+     CHECK(mSession == nullptr || mSession->isClosed()) << "Open session already exists!";
+ 
++    // A side sensor can become available after the TEE has finished starting.
++    if (!mDevice && mSensorType == FingerprintSensorType::POWER_BUTTON) {
++        openSensor();
++    }
++    if (!mDevice) {
++        ALOGE("Cannot create fingerprint session without a device");
++        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
++    }
++
+     mSession = SharedRefBase::make<Session>(mDevice, mUdfpsHandler, userId, cb, mLockoutTracker);
+     *out = mSession;
+ 
+diff --git a/aidl/fingerprint/Fingerprint.h b/aidl/fingerprint/Fingerprint.h
+index 6117fb6..f665ca0 100644
+--- a/aidl/fingerprint/Fingerprint.h
++++ b/aidl/fingerprint/Fingerprint.h
+@@ -32,6 +32,7 @@ class Fingerprint : public BnFingerprint {
+                                      std::shared_ptr<ISession>* out) override;
+ 
+   private:
++    void openSensor();
+     fingerprint_device_t* openFingerprintHal(const char* class_name, const char* module_id);
+     std::vector<SensorLocation> getSensorLocations();
+     static void notify(const fingerprint_msg_t* msg);
+@@ -41,9 +42,9 @@ class Fingerprint : public BnFingerprint {
+     LockoutTracker mLockoutTracker;
+     FingerprintSensorType mSensorType;
+ 
+-    fingerprint_device_t* mDevice;
+-    UdfpsHandlerFactory* mUdfpsHandlerFactory;
+-    UdfpsHandler* mUdfpsHandler;
++    fingerprint_device_t* mDevice = nullptr;
++    UdfpsHandlerFactory* mUdfpsHandlerFactory = nullptr;
++    UdfpsHandler* mUdfpsHandler = nullptr;
+ };
+ 
+ }  // namespace aidl::android::hardware::biometrics::fingerprint

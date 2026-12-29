@@ -22,3 +22,23 @@
 | Display | 1080 × 2460, 6.79-inch, 90 Hz IPS LCD |
 | Rear cameras | 50 MP wide + 8 MP ultra-wide + 2 MP macro |
 | Front camera | 8 MP |
+
+## Fire 6.12 hardware changes
+
+Based on gadgetn1k/android-device-xiaomi-fire-hos-2 17.0 at a6f00d5.
+Use this tree at device/xiaomi/fire. From the ROM root after sync, run:
+
+    bash device/xiaomi/fire/patches/fire-hardware/apply.sh
+
+The existing patches/apply-patches.sh also runs this step. It checks both
+targets before editing and skips patches already in place. The device tree
+relies on vendor/etc/init/nfc-service-nxp.rc for board-specific NFC startup.
+
+* hardware/xiaomi (crDroid 17.0, 88ddc61) retries opening the side sensor
+  and rejects sessions without an open device.
+* vendor/xiaomi/fire (crDroid 17.0, d8afd7e) corrects the non-NFC product
+  name in the NXP prebuilt from heat to fire. The Git binary delta requires
+  the matching blob. Use only with heat as NFC and fire as non-NFC.
+
+Rebuild vendorimage and bootimage after lunch with the fire-touch-6.12
+kernel branch. A prebuilt vendor image will not include these changes.

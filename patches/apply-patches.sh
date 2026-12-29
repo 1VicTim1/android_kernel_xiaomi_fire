@@ -29,3 +29,5 @@ apply_patch \
     "$root/frameworks/base" \
     "$fire_patches/frameworks_base/0001-SettingsProvider-default-device-name-from-marketname.patch" \
     "fire SettingsProvider device name patch"
+
+"$fire_patches/fire-hardware/apply.sh"
