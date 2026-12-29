@@ -14,6 +14,7 @@
 #include <linux/err.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
+#include <linux/module.h>
 
 static const struct {
 	const char *name;
@@ -67,3 +68,6 @@ static int __init fire_mtk_heaps_init(void)
 }
 /* After the system heap's module_init */
 late_initcall(fire_mtk_heaps_init);
+
+MODULE_SOFTDEP("pre: system_heap");
+MODULE_LICENSE("GPL");

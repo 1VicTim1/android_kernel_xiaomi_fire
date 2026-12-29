@@ -74,3 +74,6 @@ obj-m += $(input_dir)/keyboard/mtk-kpd.o
 obj-m += drivers/mtk-vendor/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_notify.o
 obj-m += fts_8720.o
 fts_8720-y := $(addprefix $(touch_dir)/focaltech_,core.o ex_fun.o ex_mode.o gesture.o esdcheck.o point_report_check.o proximity.o flash.o spi.o)
+
+# GKI supplies DMA heaps but does not enable the system heap provider.
+obj-m += drivers/dma-buf/heaps/system_heap.o drivers/mtk-vendor/fire/fire_mtk_heaps.o

@@ -544,8 +544,16 @@ static int system_heap_create(void)
 	exp_info.priv = NULL;
 
 	sys_uncached_heap = dma_heap_add(&exp_info);
-	if (IS_ERR(sys_uncached_heap))
+	if (IS_ERR(sys_uncached_heap)) {
+#ifdef MODULE
+		/* The published system heap holds callbacks into this module. */
+		pr_err("system-uncached registration failed: %ld\n",
+		       PTR_ERR(sys_uncached_heap));
+		return 0;
+#else
 		return PTR_ERR(sys_uncached_heap);
+#endif
+	}
 
 	dma_coerce_mask_and_coherent(dma_heap_get_dev(sys_uncached_heap), DMA_BIT_MASK(64));
 	mb(); /* make sure we only set allocate after dma_mask is set */

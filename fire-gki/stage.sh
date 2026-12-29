@@ -33,6 +33,8 @@ cp -p --parents -t "$dest" drivers/mtk-vendor/drivers/input/keyboard/mtk-kpd.c \
     drivers/mtk-vendor/drivers/input/touchscreen/focaltech_FT8720/{*.[ch],include/firmware/fw_sample.i} \
     drivers/mtk-vendor/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_notify.{c,h}
 
+cp -p --parents -t "$dest" drivers/dma-buf/heaps/system_heap.c drivers/mtk-vendor/fire/fire_mtk_heaps.c
+
 gpu=drivers/mtk-vendor/drivers/gpu/mediatek
 cp -p --parents -t "$dest" "$gpu"/hal/mtk_gpu_utility.c \
     "$gpu"/gpufreq/v2_legacy/{gpufreq_v2_legacy,gpufreq_history_legacy,gpufreq_debug_legacy,gpufreq_history_mt6768,gpuppm_legacy,gpufreq_mt6768}.c
