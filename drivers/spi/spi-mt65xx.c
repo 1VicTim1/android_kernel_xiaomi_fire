@@ -479,6 +479,10 @@ static void mtk_spi_set_cs(struct spi_device *spi, bool enable)
 	}
 }
 
+static bool fire_fts_cs;
+module_param(fire_fts_cs, bool, 0444);
+MODULE_PARM_DESC(fire_fts_cs, "Initialize unset Fire FTS CS setup like MTK 6.6");
+
 static void mtk_spi_prepare_transfer(struct spi_device *spi,
 				     u32 speed_hz)
 {
@@ -503,23 +507,21 @@ static void mtk_spi_prepare_transfer(struct spi_device *spi,
 			   << SPI_CFG2_SCK_LOW_OFFSET);
 		writel(reg_val, mdata->base + SPI_CFG2_REG);
 
-		/*
-		 * Fire uses a shared Novatek/FocalTech DT node without a
-		 * CS setup delay. Give FTS one full SCK period before the
-		 * first edge, following the MTK 6.6 default. Recompute it
-		 * when the panel driver changes SPI speed during FW load.
-		 */
-		if (mdata->dev_comp == &mt6765_compat && !spi->cs_setup.value &&
+		/* Preserve timing left by the bootloader or a previous transfer. */
+		if (fire_fts_cs && mdata->dev_comp == &mt6765_compat &&
+		    !spi->cs_setup.value &&
 		    spi->dev.driver && !strcmp(spi->dev.driver->name, "fts_ts") &&
 		    of_device_is_compatible(spi->dev.of_node, "focaltech,fts")) {
 			u32 setup = min_t(u32, 2 * sck_time, 0x10000) - 1;
 
 			reg_val = readl(mdata->base + SPI_CFG0_REG);
-			reg_val &= GENMASK(15, 0);
-			reg_val |= setup << SPI_ADJUST_CFG0_CS_SETUP_OFFSET;
-			writel(reg_val, mdata->base + SPI_CFG0_REG);
+			if (!(reg_val & GENMASK(31, 16))) {
+				reg_val |= setup << SPI_ADJUST_CFG0_CS_SETUP_OFFSET;
+				writel(reg_val, mdata->base + SPI_CFG0_REG);
+			}
 			dev_info_once(&spi->dev, "fire-fts: CS setup %u clocks at %u Hz\n",
-				      setup + 1, speed_hz);
+				      (reg_val >> SPI_ADJUST_CFG0_CS_SETUP_OFFSET) + 1,
+				      speed_hz);
 		}
 	} else {
 		reg_val = readl(mdata->base + SPI_CFG0_REG);
