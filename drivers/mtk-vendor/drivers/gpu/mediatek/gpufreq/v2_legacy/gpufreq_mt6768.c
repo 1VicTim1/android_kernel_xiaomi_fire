@@ -1424,12 +1424,11 @@ void __gpufreq_check_bus_idle(void)
 
 void __gpufreq_dump_infra_status(char *log_buf, int *log_len, int log_size)
 {
-#if IS_ENABLED(CONFIG_COMMON_CLK_MT6768)
-	u32 val = 0;
+#if IS_ENABLED(CONFIG_COMMON_CLK_MT6768) || defined(CONFIG_MTK_GPU_MT6768_SUPPORT_MODULE)
 
 	GPUFREQ_LOGI("== [GPUFREQ INFRA STATUS] ==");
 	GPUFREQ_LOGI("mfgpll=%d, GPU[%d] Freq: %d, Vgpu: %d, Vsram: %d",
-		mt_get_abist_freq(AD_MFGPLL_CK), g_gpu.cur_oppidx, g_gpu.cur_freq,
+		__gpufreq_get_fmeter_fgpu(), g_gpu.cur_oppidx, g_gpu.cur_freq,
 		g_gpu.cur_volt, g_gpu.cur_vsram);
 #endif /* IS_ENABLED(CONFIG_COMMON_CLK_MT6768) */
 }
@@ -1975,7 +1974,10 @@ GPUFREQ_LOGI("[TOP] FMETER: %d, CON1: %d",
 
 static unsigned int __gpufreq_get_fmeter_fgpu(void)
 {
-#if IS_ENABLED(CONFIG_COMMON_CLK_MT6768)
+#ifdef CONFIG_MTK_GPU_MT6768_SUPPORT_MODULE
+	/* GKI has no vendor ABIST provider. Read the programmed PLL rate. */
+	return g_apmixed_base ? __gpufreq_get_real_fgpu() : 0;
+#elif IS_ENABLED(CONFIG_COMMON_CLK_MT6768)
 	return mt_get_abist_freq(AD_MFGPLL_CK);
 #else
 	return 0;
