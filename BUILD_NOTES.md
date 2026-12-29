@@ -1,0 +1,78 @@
+# Fire 6.12 monolithic — FT8725, panel 0d
+
+Base: GitLab gadgetn1k/android-kernel-xiaomi-fire-6-12 main 760867cb7.
+The WIP commit reports dead touch at boot. Earlier idle failures are a
+separate symptom. No device log or hardware validation is available here.
+
+## Reference
+
+MoonL1ght-Team/android_device_xiaomi_fire-kernel branch 17.0, kernel 6.6.58.
+In vendor_dlkm/fts_8720.ko, fts_ts_probe sets mode 0 and 8 bits before
+spi_setup without replacing max_speed_hz. The inspected dtbo.img overlay
+shares the Novatek/FTS node, reset GPIO 22, IRQ GPIO 2, 9600000 Hz.
+In vendor_ramdisk/spi-mt65xx.ko, mtk_spi_prepare_transfer skips setup
+when CFG0[31:16] is nonzero. Otherwise it encodes 2*sck_time - 1.
+The FTS recovery worker checks D0 and boot ID before reload in both trees.
+The read retry count (3) and delay (150 us) agree. This comparison does
+not establish runtime pin state, panel selection or clock on a given phone.
+
+## Build check
+
+Use an arm64 kernel build environment with LLVM 19, Rust, bindgen, lld,
+flex, bison, libelf and OpenSSL development headers. In this workspace
+source /workspace/env.sh first. From the repository root run
+
+    export ARCH=arm64 LLVM=1 LLVM_IAS=1
+    out=/workspace/lab-touch-build
+    mkdir -p "$out"
+    bash scripts/kconfig/merge_config.sh -m -O "$out" arch/arm64/configs/gki_defconfig fire_6_12.fragment
+    make O="$out" -j6 olddefconfig
+    grep -E '^CONFIG_(SPI_MT65XX|FIRE_TOUCHSCREEN_FT8720|EXTRA_FIRMWARE)=' "$out/.config"
+    make O="$out" -j6 drivers/spi/spi-mt65xx.o drivers/mtk-vendor/drivers/input/touchscreen/focaltech_FT8720/
+
+Both drivers built in (=y), EXTRA_FIRMWARE empty. Object and archive
+build passed. Do not run prepare concurrently in the same output tree.
+Full Image.lz4 and boot image have not been built in this check.
+
+## Isolating the failure
+
+Keep panel, DTBO, vendor files and boot environment constant. Test default
+first, then vary one kernel command-line option per cold boot.
+
+| Test | Kernel parameters | Behavior |
+|---|---|---|
+| A | none | Mode 3 with existing calibration, no WIP CS write |
+| B | fts_8720.spi66=1 | Fixed mode 0, DT speed, no CS write |
+| C | fts_8720.spi66=1 spi_mt65xx.fire_fts_cs=1 | B plus 6.6-style CS initialization |
+| D | spi_mt65xx.fire_fts_cs=1 | A plus CS initialization, first transfer may be 1 MHz |
+
+Only C combines all three observed 6.6 settings. The read-only switches
+were verified in compiled objects. Check fire-fts messages for actual
+mode, Hz and CS. The CS log is emitted only for matching hardware.
+For a minimal regression test apply only the first commit to 760867cb7.
+
+Capture once after boot and again after failure with an authorized ADB
+shell. Kernel logs may require an engineering build with log access.
+
+    adb shell 'dmesg | grep -iE "fire-fts|fire-touch|focaltech|fts[_ -]|fts-dl|fts-rate"' > touch.log
+    adb shell 'ls -l /vendor/firmware/focaltech* /odm/firmware/focaltech*; cat /proc/tp_info'
+    adb shell 'grep -iE "fts|touch" /proc/interrupts; getevent -pl'
+    adb shell getevent -lt
+
+Check cold start, multitouch, 5 minutes idle with screen on at each
+available refresh rate, 20 lock/unlock cycles, rapid blank/unblank,
+gestures and proximity during calls. Repeat interrupt counts after taps.
+
+* No probe or boot ID failure — check panel selection, SPI binding, reset,
+  power and actual DT. The 6.12 speed sweep only runs after identification.
+* 0d expects focaltech_8725_2_fw.bin. An absent file leaves no built-in
+  payload. The first six attempts are unchanged. A later unblank retries
+  full initialization once if no image was cached.
+* Boot download and validation should both return 0. Check transfer,
+  status and CRC separately. A queued recovery may skip a stale EF report.
+* If validation succeeds but interrupt counts freeze, check INT low and
+  ESD reset logs. A persistent low now gets health checks after one drain.
+  If interrupts increase, compare input events with SPI errors.
+* Display reload holds a separate IRQ reference through recalibration.
+  Power-down waits for in-flight reload. Measure blanking latency on
+  failing SPI links. A long calibration may delay screen-off.
