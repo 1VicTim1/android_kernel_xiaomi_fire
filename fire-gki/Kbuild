@@ -16,6 +16,9 @@ fire-pinctrl-y := $(addprefix drivers/pinctrl/mediatek/,mtk-eint.o pinctrl-mtk-c
 obj-m += drivers/soc/mediatek/mtk-infracfg.o drivers/mtk-vendor/drivers/soc/mediatek/mtk-scpsys.o drivers/mtk-vendor/drivers/soc/mediatek/mtk-scpsys-mt6768.o
 obj-m += drivers/soc/mediatek/mtk-pmic-wrap.o drivers/regulator/mt6358-regulator.o
 obj-m += drivers/mmc/host/mtk-sd.o drivers/watchdog/mtk_wdt.o drivers/tty/serial/8250/8250_mtk.o
+obj-m += drivers/rtc/rtc-mt6397.o drivers/input/keyboard/mtk-pmic-keys.o
+obj-m += drivers/nvmem/mtk-efuse.o drivers/spi/spi-mt65xx.o
+obj-m += drivers/phy/mediatek/phy-mtk-tphy.o
 obj-m += mt6397.o
 mt6397-y := drivers/mfd/mt6397-core.o drivers/mfd/mt6397-irq.o drivers/mfd/mt6358-irq.o
 

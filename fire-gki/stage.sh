@@ -23,6 +23,9 @@ cp -p --parents -t "$dest" drivers/tty/serial/serial_mctrl_gpio.h drivers/mmc/ho
     drivers/mtk-vendor/fire/fire_{charger.h,charger.c,battery.c,gauge.c,cpufreq.c,board_thermal.c,scpsys_clk.c} \
     drivers/iio/adc/{mt6359-auxadc,mt6577_auxadc}.c
 
+cp -p --parents -t "$dest" drivers/rtc/rtc-mt6397.c drivers/input/keyboard/mtk-pmic-keys.c \
+    drivers/nvmem/mtk-efuse.c drivers/spi/spi-mt65xx.c drivers/phy/mediatek/{phy-mtk-tphy.c,phy-mtk-io.h}
+
 gpu=drivers/mtk-vendor/drivers/gpu/mediatek
 cp -p --parents -t "$dest" "$gpu"/hal/mtk_gpu_utility.c \
     "$gpu"/gpufreq/v2_legacy/{gpufreq_v2_legacy,gpufreq_history_legacy,gpufreq_debug_legacy,gpufreq_history_mt6768,gpuppm_legacy,gpufreq_mt6768}.c
