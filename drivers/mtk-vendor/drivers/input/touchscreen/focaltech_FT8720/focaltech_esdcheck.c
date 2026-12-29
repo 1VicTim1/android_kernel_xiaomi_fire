@@ -222,15 +222,16 @@ static int esdcheck_algorithm(struct fts_ts_data *ts_data)
      * fire: the IRQ is edge triggered. If reading a report fails (SPI CRC
      * errors are common, more so at 48/36 Hz), the IC keeps INT low until
      * the report is read and no new edge ever comes: touch is dead until
-     * the next panel power cycle. Drain it from here.
+     * the next panel power cycle. Wake the registered IRQ thread without
+     * waiting here: FW recovery in that thread can synchronously cancel
+     * this ESD work. The thread owns the report buffer.
      */
-    if (!ts_data->suspended && gpio_is_valid(ts_data->pdata->irq_gpio) &&
+    if (!READ_ONCE(ts_data->suspended) && !READ_ONCE(ts_data->fw_loading) &&
+        !READ_ONCE(ts_data->irq_disabled) && !fts_esdcheck_data.suspend &&
+        gpio_is_valid(ts_data->pdata->irq_gpio) &&
         !gpio_get_value(ts_data->pdata->irq_gpio)) {
-        FTS_ERROR("fire-touch: INT stuck low, reading the report");
-        disable_irq(ts_data->irq);
-        ts_data->intr_jiffies = jiffies;
-        fts_irq_read_report(ts_data);
-        enable_irq(ts_data->irq);
+        FTS_ERROR("fire-touch: INT low, waking IRQ thread");
+        irq_wake_thread(ts_data->irq, ts_data);
         return 0;
     }
 
