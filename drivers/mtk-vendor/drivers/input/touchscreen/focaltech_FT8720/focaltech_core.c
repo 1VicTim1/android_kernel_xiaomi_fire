@@ -1707,6 +1707,8 @@ static int fb_notifier_callback(struct notifier_block *self,
         break;
     case MTK_DISP_BLANK_POWERDOWN:
         if (event == MTK_DISP_EARLY_EVENT_BLANK) {
+            /* Drain both halves of the previous unblank before power-off. */
+            cancel_work_sync(&fts_data->fwres_work);
             cancel_work_sync(&fts_data->resume_work);
             fts_ts_suspend(fts_data->dev);
         }

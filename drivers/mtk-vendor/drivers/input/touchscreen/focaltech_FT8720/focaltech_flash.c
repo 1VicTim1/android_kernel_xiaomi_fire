@@ -1108,8 +1108,18 @@ int fts_enter_normal_fw(void)
 
 static void fts_fwres_work(struct work_struct *work)
 {
-    FTS_INFO("call.");
-    fts_enter_normal_fw();
+    struct fts_ts_data *ts = container_of(work, struct fts_ts_data, fwres_work);
+    int ret;
+
+    /*
+     * fts_fw_download() unmasks its own IRQ reference between attempts.
+     * Keep reports out of SPI reconfiguration and read calibration too.
+     */
+    disable_irq(ts->irq);
+    ret = fts_enter_normal_fw();
+    enable_irq(ts->irq);
+    if (ret < 0)
+        dev_warn_ratelimited(ts->dev, "fire-fts: display reload failed %d\n", ret);
 }
 
 /*For LCD driver call*/
@@ -1418,6 +1428,9 @@ int fts_fwupg_init(struct fts_ts_data *ts_data)
         return -EINVAL;
     }
 
+    INIT_WORK(&ts_data->fwupg_work, fts_fwupg_work);
+    INIT_WORK(&ts_data->fwres_work, fts_fwres_work);
+
     if (0 == setting_count) {
         FTS_ERROR("no upgrade settings in tp driver, init fail");
         return -ENODATA;
@@ -1452,8 +1465,6 @@ int fts_fwupg_init(struct fts_ts_data *ts_data)
 
     fts_esdcheck_switch(ts_data, DISABLE);
     fwupgrade->ts_data = ts_data;
-    INIT_WORK(&ts_data->fwupg_work, fts_fwupg_work);
-    INIT_WORK(&ts_data->fwres_work, fts_fwres_work);
     spin_lock_irq(&fts_recover_lock);
     queue_work(ts_data->ts_workqueue, &ts_data->fwupg_work);
     fts_recover_wq = ts_data->ts_workqueue;
