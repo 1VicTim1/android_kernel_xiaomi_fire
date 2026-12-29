@@ -1170,11 +1170,11 @@ static ssize_t gf_debug_store(struct device *dev,
 
 	if (!strncmp(buf, "-8", 2)) {
 		gf_debug(INFO_LOG, "%s: parameter is -8, enable spi clock test===============\n", __func__);
-		mt_spi_enable_master_clk(gf_dev->spi);
+		return gf_spi_clk_enable(gf_dev, 1) ?: count;
 
 	} else if (!strncmp(buf, "-9", 2)) {
 		gf_debug(INFO_LOG, "%s: parameter is -9, disable spi clock test===============\n", __func__);
-		mt_spi_disable_master_clk(gf_dev->spi);
+		return gf_spi_clk_enable(gf_dev, 0) ?: count;
 
 	} else if (!strncmp(buf, "-10", 3)) {
 		gf_debug(INFO_LOG, "%s: parameter is -10, gf init start===============\n", __func__);
@@ -1890,6 +1890,7 @@ static void unblank_work(struct work_struct *work)
 }
 
 
+static int check_hwid(struct spi_device *spi);
 static int gf_probe(struct platform_device  *pdev);
 static void gf_remove(struct platform_device  *pdev);
 
@@ -1912,6 +1913,10 @@ static int gf_probe(struct platform_device  *pdev)
 	struct gf_device *gf_dev = &goodix_dev;
 	int status = -EINVAL;
 
+	if (fpc1542_fp_exist)
+		return -ENODEV;
+	if (!spi_fingerprint)
+		return -EPROBE_DEFER;
 	gf_dev->device = &pdev->dev;
 	FUNC_ENTRY();
         gf_debug(ERR_LOG, "entry:%s\n", __func__);
@@ -1930,6 +1935,7 @@ static int gf_probe(struct platform_device  *pdev)
 	gf_debug(ERR_LOG, "%s, Setting gf device configuration==========\n", __func__);
 	/* Initialize the driver data */
 	gf_dev->pldev = pdev;
+	platform_set_drvdata(pdev, gf_dev);
 #if 0
 	/* setup SPI parameters */
 	/* CPOL=CPHA=0, speed 1MHz */
@@ -1945,21 +1951,15 @@ static int gf_probe(struct platform_device  *pdev)
 #endif
 	gf_dev->irq = 0;
         
-	buck = regulator_get(gf_dev->device, "fp_vldo28");
-	if (buck ==NULL) {
-		gf_debug(ERR_LOG, "regulator_get fail");
-		goto err_buf;
-	}
-
+	buck = devm_regulator_get(&pdev->dev, "fp_vldo28");
+	if (IS_ERR(buck))
+		return dev_err_probe(&pdev->dev, PTR_ERR(buck), "fingerprint power\n");
 	status = regulator_set_voltage(buck, 3000000, 3000000);
-	if (status < 0) {
-            gf_debug(ERR_LOG, "regulator_set_voltage fail");
-	    goto err_buf;
-	}
-
-	/* get gpio info from dts or defination */
-
-	gf_get_gpio_dts_info(gf_dev);
+	if (status)
+		return status;
+	status = gf_get_gpio_dts_info(gf_dev);
+	if (status)
+		return status;
 
     //pinctrl_select_state(gf_dev->pinctrl_gpios, gf_dev->fpsensor_goodix_power_on);
 	gf_get_sensor_dts_info();
@@ -1969,16 +1969,19 @@ static int gf_probe(struct platform_device  *pdev)
 	//gf_hw_power_enable(gf_dev, 1);
 	pinctrl_select_state(gf_dev->pinctrl_gpios, gf_dev->pins_spi_cs_low);
 	mdelay(1);
-        status = regulator_enable(buck);
-	if (status) {
-            gf_debug(ERR_LOG, "%s, regulator_enable fail!!\n" , __func__);
-        }
+	status = regulator_enable(buck);
+	if (status)
+		return status;
 	pinctrl_select_state(gf_dev->pinctrl_gpios, gf_dev->pins_reset_low);
 	mdelay(15);	
 	pr_err("%s %d now reset sensor pull high\n",__func__, __LINE__);
 	pinctrl_select_state(gf_dev->pinctrl_gpios, gf_dev->pins_reset_high);
 	pinctrl_select_state(gf_dev->pinctrl_gpios, gf_dev->pins_spi_cs_high);
 	gf_bypass_flash_gpio_cfg();
+	msleep(5);
+	status = check_hwid(spi_fingerprint);
+	if (status)
+		return status;
 
 #if 0
 	mdelay(1);
@@ -2200,7 +2203,10 @@ err_fw:
 	pr_err("%s cannot find the sensor,now exit\n", __func__);
 	gf_hw_power_enable(gf_dev, 0);
 
-err_buf:
+	regulator_disable(buck);
+	kfree(gf_dev->spi_buffer);
+	gf_dev->spi_buffer = NULL;
+
 	mutex_destroy(&gf_dev->buf_lock);
 	mutex_destroy(&gf_dev->release_lock);
 
@@ -2261,9 +2267,9 @@ static void gf_remove(struct platform_device *pdev)
 	class_destroy(gf_dev->class);
 	gf_hw_power_enable(gf_dev, 0);
 	gf_spi_clk_enable(gf_dev, 0);
+	regulator_disable(buck);
 
 	spin_lock_irq(&gf_dev->spi_lock);
-	spi_set_drvdata(gf_dev->spi, NULL);
 	gf_dev->spi = NULL;
 	spin_unlock_irq(&gf_dev->spi_lock);
 
@@ -2334,42 +2340,9 @@ err_buf:
 /*-------------------------------------------------------------------------*/
 static int __init gf_init(void)
 {
-	int status = 0;
-
-	FUNC_ENTRY();
-	pr_err("%s %d\n", __func__, __LINE__);
-
-	if (fpc1542_fp_exist) {
-		pr_err("%s FPC sensor has been detected, so exit Goodxi sensor detect.\n",__func__);
-		return -EINVAL;
-	}
-	if (0 != platform_driver_register(&gf_platform_driver)) {
-		pr_err(KERN_INFO "%s: register platform driver fail\n",
-		       __func__);
-		return -EINVAL;
-	} else {
-		pr_err(KERN_INFO "%s: register platform driver success\n",__func__);
-	}
-
-	if (spi_fingerprint == NULL) {
-		pr_err("%s Line:%d spi device is NULL,cannot spi transfer\n",
-			  __func__, __LINE__);
-	}
-	else {
-		status = check_hwid(spi_fingerprint);
-
-		if (status < 0) {
-			pr_err("%s: %d get chipid fail. now exit\n",
-				  __func__, __LINE__);
-			return -EINVAL;
-		}
-		goodix_fp_exist = true;
-		goodix_dev.spi = spi_fingerprint;
-
-	}
-
-	FUNC_EXIT();
-	return 0;
+	if (fpc1542_fp_exist)
+		return 0;
+	return platform_driver_register(&gf_platform_driver);
 }
 late_initcall(gf_init);
 

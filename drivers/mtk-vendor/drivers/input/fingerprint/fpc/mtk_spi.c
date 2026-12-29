@@ -94,7 +94,7 @@ struct fpc_data {
 	bool wakeup_enabled;
 	struct wakeup_source *ttw_wl;
 	bool clocks_enabled;
-	//struct mutex lock;
+	struct mutex lock;
 	struct notifier_block fb_notifier;
 	bool fb_black;
 	bool wait_finger_down;
@@ -132,23 +132,21 @@ exit:
 
 static int set_clks(struct fpc_data *fpc, bool enable)
 {
-	int rc = 0;
-        pr_err("%s enter, clocks_enabled = %d\n", __func__,fpc->clocks_enabled);
-	if(fpc->clocks_enabled == enable)
-		return rc;
-	if (enable) {
-                printk("%s  mt_spi_enable_master_clk\n", __func__);
-		mt_spi_enable_master_clk(fpc->spidev);
-		fpc->clocks_enabled = true;
-		rc = 1;
-	} else {
-                printk("%s mt_spi_disable_master_clk\n", __func__);
-		mt_spi_disable_master_clk(fpc->spidev);
-		fpc->clocks_enabled = false;
-		rc = 0;
-	}
+	struct device *controller = fpc->spidev->controller->dev.parent;
+	int rc;
 
-	return rc;
+	guard(mutex)(&fpc->lock);
+	if (fpc->clocks_enabled == enable)
+		return 0;
+	if (enable) {
+		rc = pm_runtime_resume_and_get(controller);
+		if (rc < 0)
+			return rc;
+	} else {
+		pm_runtime_put(controller);
+	}
+	fpc->clocks_enabled = enable;
+	return 0;
 }
 
 static int hw_reset(struct  fpc_data *fpc)
@@ -189,7 +187,7 @@ static int fpc_read_id(struct fpc_data *fpc,struct spi_device *spidev)
         .rx_buf = rx,
         .len = len,
     };
-	mt_spi_enable_master_clk(spidev);
+
     msleep(2);
     spidev->max_speed_hz = 5*1000*1000;
     status = spi_setup(spidev);
@@ -197,7 +195,7 @@ static int fpc_read_id(struct fpc_data *fpc,struct spi_device *spidev)
     spi_message_init(&m);
     spi_message_add_tail(&id, &m);
     status = spi_sync(spidev, &m);
-	mt_spi_disable_master_clk(spidev);
+
     pr_info("%s, spi_sync = %d id = %2x %2x %2x\n", __func__, status, rx[0], rx[1], rx[2]);
     if(rx[1] < 0x10){
 	   spi_fingerprint = spidev;
@@ -370,32 +368,9 @@ static irqreturn_t fpc_irq_handler(int irq, void *handle)
 	return IRQ_HANDLED;
 }
 
-int fpc_regulater_enable(struct device *dev, int state){
-    //name vdd_ana vcc_spi vdd_io
-    char *name = "fp_vldo28";
-    int status = 0;
-    struct regulator *reg = devm_regulator_get(dev, name);
-    if(reg == NULL){
-        pr_err("%s, no regulator %s\n", __func__, name);
-        return 0;
-    }
-    if(state == 1){
-            status = regulator_set_voltage(reg, 3000000UL, 3000000UL);
-            if (status){
-                pr_err("%s, err to set voltage on %s, %d\n", __func__, name, status);
-               return  -1;
-            }
-        status = regulator_enable(reg);
-        if (status){
-            pr_err("%s, err regulator_enable status = %d\n", name, status);
-            return -1;
-        }
-        msleep(2);
-    } else {
-       regulator_disable(reg);
-       regulator_put(reg);
-    }
-    return 0;
+static void fpc_power_off(void *data)
+{
+	regulator_disable(data);
 }
 
 static int fpc_fb_notif_callback(struct notifier_block *nb,
@@ -436,6 +411,7 @@ static int fpc_fb_notif_callback(struct notifier_block *nb,
 static int mtk6797_probe(struct spi_device *spidev)
 {
 	struct device *dev = &spidev->dev;
+	struct regulator *supply;
 	struct device_node *node_eint;
 	//struct platform_device *pdev;
 	struct fpc_data *fpc;
@@ -452,6 +428,7 @@ static int mtk6797_probe(struct spi_device *spidev)
 	}
 
 	fpc->dev = dev;
+	mutex_init(&fpc->lock);
 	dev_set_drvdata(dev, fpc);
 	fpc->spidev = spidev;
 	fpc->spidev->mode = SPI_MODE_0;
@@ -477,7 +454,16 @@ static int mtk6797_probe(struct spi_device *spidev)
     //select_pin_ctl(fpc, "fpsensor_fpc_power_on");
         select_pin_ctl(fpc, "fpsensor_fpc_cs_low");
 	mdelay(1);
-	fpc_regulater_enable(dev, 1);
+	supply = devm_regulator_get(dev, "fp_vldo28");
+	if (IS_ERR(supply))
+		return dev_err_probe(dev, PTR_ERR(supply), "fingerprint power\n");
+	rc = regulator_set_voltage(supply, 3000000, 3000000);
+	if (rc)
+		return rc;
+	rc = regulator_enable(supply);
+	if (rc)
+		return rc;
+	msleep(2);
 	usleep_range(FPC_RESET_HIGH1_US, FPC_RESET_HIGH1_US + 100);
         select_pin_ctl(fpc, "fpsensor_fpc_cs_high");
 	(void)hw_reset(fpc);
@@ -488,13 +474,16 @@ static int mtk6797_probe(struct spi_device *spidev)
 		select_pin_ctl(fpc, "fpsensor_fpc_rst_low");
 		select_pin_ctl(fpc, "fpsensor_fpc_cs_low");
 		//select_pin_ctl(fpc, "fpsensor_fpc_power_off");
-		fpc_regulater_enable(dev, 0);
+		regulator_disable(supply);
 		devm_pinctrl_put(fpc->pinctrl_fpc);
 		
 		return 0;
 	}
         dev_err(dev, "%s, clocks_enabled = %d\n", __func__,fpc->clocks_enabled);
 	//select_pin_ctl(fpc, "fpsensor_fpc_power_off");
+	rc = devm_add_action_or_reset(dev, fpc_power_off, supply);
+	if (rc)
+		return rc;
 	node_eint = of_find_compatible_node(NULL, NULL, "mediatek,goodix-fp");
 	if (node_eint == NULL) {
 		rc = -EINVAL;
@@ -505,11 +494,13 @@ static int mtk6797_probe(struct spi_device *spidev)
 
 	fpc->irq_gpio = of_get_named_gpio(node_eint, "int-gpios", 0);
 
-	//irq_num = irq_of_parse_and_map(node_eint, 0);/*get irq num*/
+	of_node_put(node_eint);
+	if (fpc->irq_gpio < 0)
+		return fpc->irq_gpio;
 
         irq_num = gpio_to_irq(fpc->irq_gpio);
 
-	if (!irq_num) {
+	if (irq_num <= 0) {
 		rc = -EINVAL;
 		dev_err(fpc->dev, "get irq_num error rc = %d.\n", rc);
 		goto exit;
@@ -547,10 +538,6 @@ static int mtk6797_probe(struct spi_device *spidev)
 	fb_register_client(&fpc->fb_notifier);
 	INIT_WORK(&fpc->work, notification_work);
 
-	pm_runtime_forbid(dev->parent);
-	if (dev->parent && dev->parent->parent)
-		pm_runtime_forbid(dev->parent->parent);
-	pm_runtime_forbid(dev);
 	enable_irq_wake(irq_num);
 	dev_err(dev, "%s: ok\n", __func__);
 exit:
@@ -563,9 +550,14 @@ static void mtk6797_remove(struct spi_device *spidev)
 
 	dev_info(fpc->dev, "%s\n", __func__);
 
+	if (spi_fingerprint == spidev) {
+		spi_fingerprint = NULL;
+		return;
+	}
 	//drm_unregister_client(&fpc->fb_notifier);
 	fb_unregister_client(&fpc->fb_notifier);
 	sysfs_remove_group(&spidev->dev.kobj, &fpc_attribute_group);
+	set_clks(fpc, false);
 	wakeup_source_unregister(fpc->ttw_wl);
 	dev_info(&spidev->dev, "%s\n", __func__);
 
