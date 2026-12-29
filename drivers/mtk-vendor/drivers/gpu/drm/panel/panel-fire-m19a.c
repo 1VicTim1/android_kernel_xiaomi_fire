@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Xiaomi Redmi 12 (fire) 1080x2460 DSC panels through the MT6382 bridge.
- * Tianma NT36672C (0a) and CSOT FT8725 (0c and 0d).
+ * Tianma NT36672C (0a) and CSOT FT8720 (0b) / FT8725 (0c and 0d).
  *
  * Timings, DSC and mtk_panel_params values match the stock 6.6 vendor
  * module; the command sequences match it and the 4.19 LCM driver.
@@ -39,6 +39,7 @@
 /* IDs returned by the stock MTK_GET_LCM_INDEX ioctl. */
 enum fire_panel_id {
 	FIRE_TM_0A = 1,
+	FIRE_CSOT_0B = 2,
 	FIRE_CSOT_0C = 3,
 	FIRE_CSOT_0D = 4,
 };
@@ -110,15 +111,70 @@ static void lcm_dcs_write(struct lcm *ctx, const void *data, size_t len)
 static void lcm_cmd2_enable(struct lcm *ctx)
 {
 	lcm_dcs_write_seq_static(ctx, 0x00, 0x00);
-	lcm_dcs_write_seq_static(ctx, 0xFF, 0x87, 0x25, 0x01);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0x80);
-	lcm_dcs_write_seq_static(ctx, 0xFF, 0x87, 0x25);
+	if (ctx->desc->id == FIRE_CSOT_0B) {
+		lcm_dcs_write_seq_static(ctx, 0xFF, 0x87, 0x20, 0x01);
+		lcm_dcs_write_seq_static(ctx, 0x00, 0x80);
+		lcm_dcs_write_seq_static(ctx, 0xFF, 0x87, 0x20);
+	} else {
+		lcm_dcs_write_seq_static(ctx, 0xFF, 0x87, 0x25, 0x01);
+		lcm_dcs_write_seq_static(ctx, 0x00, 0x80);
+		lcm_dcs_write_seq_static(ctx, 0xFF, 0x87, 0x25);
+	}
 }
 
 static void lcm_cmd2_disable(struct lcm *ctx)
 {
 	lcm_dcs_write_seq_static(ctx, 0x00, 0x00);
 	lcm_dcs_write_seq_static(ctx, 0xFF, 0xFF, 0xFF, 0xFF);
+}
+
+static void ft8720_timing(struct lcm *ctx)
+{
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x81);
+	lcm_dcs_write_seq_static(ctx, 0xC0, 0x56);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x91);
+	lcm_dcs_write_seq_static(ctx, 0xC0, 0x56);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x61);
+	lcm_dcs_write_seq_static(ctx, 0xC0, 0x9C);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0xA4);
+	lcm_dcs_write_seq_static(ctx, 0xC1, 0x70);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x85);
+	lcm_dcs_write_seq_static(ctx, 0xCE, 0xD8);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x9A);
+	lcm_dcs_write_seq_static(ctx, 0xCE, 0x0E, 0x10, 0x03, 0x0D);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0xE1);
+	lcm_dcs_write_seq_static(ctx, 0xCE, 0x0A);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0xB2);
+	lcm_dcs_write_seq_static(ctx, 0xCF, 0xB8, 0xBC);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0xB7);
+	lcm_dcs_write_seq_static(ctx, 0xCF, 0x28, 0x2C);
+}
+
+static void ft8725_timing(struct lcm *ctx)
+{
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x83);
+	lcm_dcs_write_seq_static(ctx, 0xC0, 0x18, 0x00, 0x10);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x93);
+	lcm_dcs_write_seq_static(ctx, 0xC0, 0x18, 0x00, 0x10);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0xA3);
+	lcm_dcs_write_seq_static(ctx, 0xC0, 0x18, 0x00, 0x10);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x73);
+	lcm_dcs_write_seq_static(ctx, 0xC0, 0x18, 0x00, 0x10);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0xA4);
+	lcm_dcs_write_seq_static(ctx, 0xC1, 0x6C);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x85);
+	lcm_dcs_write_seq_static(ctx, 0xCE, 0xE0);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x9A);
+	lcm_dcs_write_seq_static(ctx, 0xCE, 0x0C, 0x1C, 0x03);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0xB2);
+	lcm_dcs_write_seq_static(ctx, 0xCF, 0xD9, 0xDD);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0xB7);
+	lcm_dcs_write_seq_static(ctx, 0xCF, 0x4D, 0x51);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0xE4);
+	lcm_dcs_write_seq_static(ctx, 0xCF, 0x0A, 0x18, 0x0A, 0x17, 0x0A, 0x17,
+				 0x0A, 0x17, 0x0A, 0x17, 0x0A, 0x17);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x0E);
+	lcm_dcs_write_seq_static(ctx, 0xF3, 0x80, 0xFF);
 }
 
 static void csot_panel_init(struct lcm *ctx)
@@ -149,33 +205,17 @@ static void csot_panel_init(struct lcm *ctx)
 	lcm_dcs_write_seq_static(ctx, 0xCA, 0x06, 0x06, 0x07);
 	lcm_dcs_write_seq_static(ctx, 0x00, 0x82);
 	lcm_dcs_write_seq_static(ctx, 0xCE, 0x27, 0x27);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0x83);
-	lcm_dcs_write_seq_static(ctx, 0xC0, 0x18, 0x00, 0x10);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0x93);
-	lcm_dcs_write_seq_static(ctx, 0xC0, 0x18, 0x00, 0x10);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0xA3);
-	lcm_dcs_write_seq_static(ctx, 0xC0, 0x18, 0x00, 0x10);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0x73);
-	lcm_dcs_write_seq_static(ctx, 0xC0, 0x18, 0x00, 0x10);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0xA4);
-	lcm_dcs_write_seq_static(ctx, 0xC1, 0x6C);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0x85);
-	lcm_dcs_write_seq_static(ctx, 0xCE, 0xE0);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0x9A);
-	lcm_dcs_write_seq_static(ctx, 0xCE, 0x0C, 0x1C, 0x03);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0xB2);
-	lcm_dcs_write_seq_static(ctx, 0xCF, 0xD9, 0xDD);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0xB7);
-	lcm_dcs_write_seq_static(ctx, 0xCF, 0x4D, 0x51);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0xE4);
-	lcm_dcs_write_seq_static(ctx, 0xCF, 0x0A, 0x18, 0x0A, 0x17, 0x0A, 0x17,
-				 0x0A, 0x17, 0x0A, 0x17, 0x0A, 0x17);
-	lcm_dcs_write_seq_static(ctx, 0x00, 0x0E);
-	lcm_dcs_write_seq_static(ctx, 0xF3, 0x80, 0xFF);
+	if (ctx->desc->id == FIRE_CSOT_0B)
+		ft8720_timing(ctx);
+	else
+		ft8725_timing(ctx);
 
 	lcm_cmd2_disable(ctx);
 
-	lcm_dcs_write_seq_static(ctx, 0x51, 0xFF, 0x07);
+	if (ctx->desc->id == FIRE_CSOT_0B)
+		lcm_dcs_write_seq_static(ctx, 0x51, 0xFF, 0x0E);
+	else
+		lcm_dcs_write_seq_static(ctx, 0x51, 0xFF, 0x07);
 	lcm_dcs_write_seq_static(ctx, 0x53, 0x2C);
 	lcm_dcs_write_seq_static(ctx, 0x55, 0x00);
 	lcm_dcs_write_seq_static(ctx, 0x35, 0x00);
@@ -739,6 +779,15 @@ static const struct drm_display_mode lcm_modes[] = {
 	LCM_MODE(289785, 3750, 172, 22, 20),		/* 36 Hz */
 };
 
+static const struct drm_display_mode ft8720_modes[] = {
+	LCM_MODE(289321, 1248, 172, 22, 20),		/* 60 Hz */
+	LCM_MODE(290250, 10, 172, 22, 20),		/* 90 Hz */
+	LCM_MODE(290404, 2200, 172, 22, 20),		/* 48 Hz */
+	LCM_MODE(289785, 3750, 172, 22, 20),		/* 36 Hz */
+};
+
+static_assert(ARRAY_SIZE(ft8720_modes) == ARRAY_SIZE(lcm_modes));
+
 static const struct drm_display_mode tm_modes[] = {
 	LCM_MODE(289988, 1290, 170, 16, 10),	/* 60 Hz */
 	LCM_MODE(292372, 54, 170, 16, 10),	/* 90 Hz */
@@ -819,6 +868,20 @@ static const struct fire_panel_desc tm_0a = {
 	.id = FIRE_TM_0A,
 	.modes = tm_modes,
 	.params = tm_0a_params,
+};
+
+static struct mtk_panel_params csot_0b_params[] = {
+	LCM_EXT_PARAMS(FIRE_CSOT_0B, 2200),
+	LCM_EXT_PARAMS(FIRE_CSOT_0B, 2200),
+	LCM_EXT_PARAMS(FIRE_CSOT_0B, 0),
+	LCM_EXT_PARAMS(FIRE_CSOT_0B, 0),
+};
+static_assert(ARRAY_SIZE(csot_0b_params) == ARRAY_SIZE(lcm_modes));
+
+static const struct fire_panel_desc csot_0b = {
+	.id = FIRE_CSOT_0B,
+	.modes = ft8720_modes,
+	.params = csot_0b_params,
 };
 
 static struct mtk_panel_params csot_0c_params[] = {
@@ -1076,6 +1139,7 @@ static void lcm_remove(struct mipi_dsi_device *dsi)
 
 static const struct of_device_id lcm_of_match[] = {
 	{ .compatible = "tm,dsi_panel_m19a_36_02_0a_dsc_vdo", .data = &tm_0a },
+	{ .compatible = "csot,dsi_panel_m19a_42_03_0b_dsc_vdo", .data = &csot_0b },
 	{ .compatible = "csot,dsi_panel_m19a_42_03_0c_dsc_vdo", .data = &csot_0c },
 	{ .compatible = "csot,dsi_panel_m19a_42_03_0d_dsc_vdo", .data = &csot_0d },
 	{ }
@@ -1092,5 +1156,5 @@ static struct mipi_dsi_driver lcm_driver = {
 };
 module_mipi_dsi_driver(lcm_driver);
 
-MODULE_DESCRIPTION("Xiaomi fire M19A Tianma 0a and CSOT 0c/0d DSC panels");
+MODULE_DESCRIPTION("Xiaomi fire M19A Tianma 0a and CSOT 0b/0c/0d DSC panels");
 MODULE_LICENSE("GPL");

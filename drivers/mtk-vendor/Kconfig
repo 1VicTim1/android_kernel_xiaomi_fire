@@ -56,12 +56,12 @@ config MTK_MT6382_BDG
 	  VESA DSC; it is configured over SPI.
 
 config DRM_PANEL_FIRE_M19A_42_03_0D
-	bool "Xiaomi fire M19A Tianma 0a and CSOT 0c/0d DSC panels"
+	bool "Xiaomi fire M19A Tianma 0a and CSOT 0b/0c/0d DSC panels"
 	depends on FIRE_MTK_VENDOR_DRM
 	default y
 	help
 	  1080x2460 panels behind the MT6382 bridge. The active DSI
-	  endpoint selects Tianma NT36672C or CSOT FT8725. Keep the
+	  endpoint selects Tianma NT36672C or CSOT FT8720/FT8725. Keep the
 	  original config name for existing fire defconfigs.
 
 config FIRE_MTK_VENDOR_GPU
