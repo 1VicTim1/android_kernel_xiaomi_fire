@@ -1106,10 +1106,23 @@ int fts_enter_normal_fw(void)
     return fts_fw_resume(true, FW_NORMAL);
 }
 
+static void fts_fire_boot_firmware(struct fts_upgrade *upg, bool unblank);
+
 static void fts_fwres_work(struct work_struct *work)
 {
     struct fts_ts_data *ts = container_of(work, struct fts_ts_data, fwres_work);
     int ret;
+
+    /*
+     * The vendor partition may not have been mounted at probe. Both
+     * workers run on fts_wq. Retry full initialization on unblank so
+     * the first successful load also caches the image and creates tp_info.
+     */
+    if (fwupgrade && !fwupgrade->fw) {
+        dev_info(ts->dev, "fire-fts: retry missing boot firmware on unblank\n");
+        fts_fire_boot_firmware(fwupgrade, true);
+        return;
+    }
 
     /*
      * fts_fw_download() unmasks its own IRQ reference between attempts.
@@ -1218,7 +1231,7 @@ static int fts_get_fw_file_via_i(struct fts_upgrade *upg)
  *  Output:
  *  Return: return 0 if success, otherwise return error code
  *****************************************************************************/
-static int fts_fwupg_get_fw_file(struct fts_upgrade *upg)
+static int fts_fwupg_get_fw_file(struct fts_upgrade *upg, bool unblank)
 {
     int ret = 0;
     bool get_fw_i_flag = false;
@@ -1239,8 +1252,9 @@ static int fts_fwupg_get_fw_file(struct fts_upgrade *upg)
         /* Recovery can publish the vendor firmware after SPI probe. */
         int attempt;
 
-        for (attempt = 0; attempt < 6; attempt++) {
-            msleep(500);
+        for (attempt = 0; attempt < (unblank ? 1 : 6); attempt++) {
+            if (!unblank)
+                msleep(500);
             ret = fts_get_fw_file_via_request_firmware(upg);
             if (ret != -ENOENT && ret != -EAGAIN)
                 break;
@@ -1248,6 +1262,9 @@ static int fts_fwupg_get_fw_file(struct fts_upgrade *upg)
         if (ret != 0) {
             dev_err(upg->ts_data->dev, "fire-fts: request %s.bin failed: %d, fallback %u bytes\n",
                     fts_fw_name(), ret, (unsigned int)upg->module_info->fw_len);
+            /* An empty fw_sample.i must not count as a cached image. */
+            if (upg->module_info->fw_len < FTS_MIN_LEN)
+                return ret;
             get_fw_i_flag = true;
         }
     } else {
@@ -1351,17 +1368,10 @@ static void fts_fire_rate_test(struct spi_device *spi)
 
 void fts_fire_boot_resume(void);
 
-static void fts_fwupg_work(struct work_struct *work)
+static void fts_fire_boot_firmware(struct fts_upgrade *upg, bool unblank)
 {
     int ret = 0;
     u8 chip_id = 0;
-    struct fts_upgrade *upg = fwupgrade;
-/*
-#if !FTS_AUTO_UPGRADE_EN
-    FTS_INFO("FTS_AUTO_UPGRADE_EN is disabled, not upgrade when power on");
-    return ;
-#endif
-*/
     FTS_INFO("fw upgrade work function");
     if (!upg || !upg->ts_data) {
         FTS_ERROR("upg/ts_data is null");
@@ -1369,7 +1379,7 @@ static void fts_fwupg_work(struct work_struct *work)
     }
 
     /* get fw */
-    ret = fts_fwupg_get_fw_file(upg);
+    ret = fts_fwupg_get_fw_file(upg, unblank);
     if (ret < 0) {
         FTS_ERROR("get file fail, can't upgrade");
         return ;
@@ -1415,6 +1425,12 @@ static void fts_fwupg_work(struct work_struct *work)
         fts_extra_proc_init();
     }
 }
+
+static void fts_fwupg_work(struct work_struct *work)
+{
+    fts_fire_boot_firmware(fwupgrade, false);
+}
+
 int fts_fwupg_init(struct fts_ts_data *ts_data)
 {
     int i = 0;
