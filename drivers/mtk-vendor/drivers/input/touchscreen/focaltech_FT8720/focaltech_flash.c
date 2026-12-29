@@ -1351,12 +1351,13 @@ int fts_fire_probe_timing(struct spi_device *spi, unsigned int index)
 
 /* the setting fts_fire_rate_test() picked for reads */
 static u32 fts_fire_best_sample, fts_fire_best_tick;
-static u32 fts_fire_best_hz = 1000000;
+static u32 fts_fire_best_hz;
 
 static void fts_fire_spi_restore(struct spi_device *spi)
 {
-    fts_fire_spi_set(spi, fts_fire_best_sample, fts_fire_best_tick,
-                     fts_fire_best_hz);
+    if (fts_fire_best_hz)
+        fts_fire_spi_set(spi, fts_fire_best_sample, fts_fire_best_tick,
+                         fts_fire_best_hz);
 }
 
 static int fts_fire_download(struct spi_device *spi, const u8 *buf, u32 len,
@@ -1368,7 +1369,8 @@ static int fts_fire_download(struct spi_device *spi, const u8 *buf, u32 len,
     for (sp = 0; sp < ARRAY_SIZE(fts_fire_speeds); sp++)
     for (sample = 0; sample < 2; sample++)
     for (tick = 0; tick < 4; tick++) {
-        fts_fire_spi_set(spi, sample, tick, fts_fire_speeds[sp]);
+        if (fts_fire_spi_set(spi, sample, tick, fts_fire_speeds[sp]))
+            continue;
         ret = fts_fw_download(buf, len, need_reset);
         pr_err("fts-dl sample%u tick%u %ukHz: %d\n", sample, tick,
                fts_fire_speeds[sp] / 1000, ret);
@@ -1386,10 +1388,17 @@ static void fts_fire_rate_test(struct spi_device *spi)
     u32 best_hz = spi->max_speed_hz;
     u8 val;
 
+    if (!fts_fire_best_hz) {
+        fts_fire_best_sample = best_s;
+        fts_fire_best_tick = best_t;
+        fts_fire_best_hz = best_hz;
+    }
+
     for (sp = 0; sp < ARRAY_SIZE(fts_fire_speeds); sp++)
     for (sample = 0; sample < 2; sample++)
     for (tick = 0; tick < 4; tick++) {
-        fts_fire_spi_set(spi, sample, tick, fts_fire_speeds[sp]);
+        if (fts_fire_spi_set(spi, sample, tick, fts_fire_speeds[sp]))
+            continue;
         for (i = 0, ok = 0; i < 50; i++)
             if (!fts_read_chip_id_raw(&val) && val == 0x87)
                 ok++;
@@ -1402,10 +1411,14 @@ static void fts_fire_rate_test(struct spi_device *spi)
             best_hz = fts_fire_speeds[sp];
         }
     }
+    if (!best_ok || fts_fire_spi_set(spi, best_s, best_t, best_hz)) {
+        dev_warn(&spi->dev, "fire-fts: no usable raw ID profile, restoring timing\n");
+        fts_fire_spi_restore(spi);
+        return;
+    }
     fts_fire_best_sample = best_s;
     fts_fire_best_tick = best_t;
     fts_fire_best_hz = best_hz;
-    fts_fire_spi_set(spi, best_s, best_t, best_hz);
     pr_err("fts-rate using sample%u tick%u %ukHz ok=%u/50\n",
            best_s, best_t, best_hz / 1000, best_ok);
 }

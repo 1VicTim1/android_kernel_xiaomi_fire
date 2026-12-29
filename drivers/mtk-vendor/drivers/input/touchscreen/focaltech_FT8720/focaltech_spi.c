@@ -95,35 +95,6 @@ static int fts_spi_transfer(u8 *tx_buf, u8 *rx_buf, u32 len)
     return ret;
 }
 
-static void fts_spi_buf_show(u8 *data, int datalen)
-{
-    int i = 0;
-    int count = 0;
-    int size = 0;
-    char *tmpbuf = NULL;
-
-    if (!data || (datalen <= 0)) {
-        FTS_ERROR("data/datalen is invalid");
-        return;
-    }
-
-    size = (datalen > 256) ? 256 : datalen;
-    tmpbuf = kzalloc(1024, GFP_KERNEL);
-    if (!tmpbuf) {
-        FTS_ERROR("tmpbuf zalloc fail");
-        return;
-    }
-
-    for (i = 0; i < size; i++)
-        count += snprintf(tmpbuf + count, 1024 - count, "%02X ", data[i]);
-
-    FTS_DEBUG("%s", tmpbuf);
-    if (tmpbuf) {
-        kfree(tmpbuf);
-        tmpbuf = NULL;
-    }
-}
-
 static void crckermit(u8 *data, u32 len, u16 *crc_out)
 {
     u32 i = 0;
@@ -150,10 +121,8 @@ static int rdata_check(u8 *rdata, u32 rlen)
 
     crckermit(rdata, rlen - 2, &crc_calc);
     crc_read = (u16)(rdata[rlen - 1] << 8) + rdata[rlen - 2];
-    if (crc_calc != crc_read) {
-        fts_spi_buf_show(rdata, rlen);
+    if (crc_calc != crc_read)
         return -EIO;
-    }
 
     return 0;
 }
@@ -162,7 +131,7 @@ static int rdata_check(u8 *rdata, u32 rlen)
  * On affected FT8725 units the RX frame can start in the low bit of
  * the last dummy byte. Shift the whole received frame including CRC.
  * Never infer the missing bit from the expected response. The caller
- * has already checked SPI status and exhausted ordinary CRC retries.
+ * has already checked SPI status and rejected the unmodified CRC.
  */
 static int fts_fire_check_early_rx(u8 *frame, u32 len, u8 dummy)
 {
@@ -321,28 +290,25 @@ static int fts_spi_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen,
         bus_ret = fts_spi_transfer(txbuf, rxbuf, txlen);
         ret = bus_ret;
         if ((0 == ret) && ((rxbuf[3] & 0xA0) == 0)) {
-            memcpy(data, &rxbuf[dp], datalen);
-            /* crc check */
+            /* Publish only a validated frame, including after realignment. */
             if (ctrl & DATA_CRC_EN) {
                 ret = rdata_check(&rxbuf[dp], txlen - dp);
                 if (ret && allow_early_rx && ts_data->fire_shifted_rx &&
-                    i == SPI_RETRY_NUMBER - 1) {
+                    ((cmd[0] == 0x01 && datalen > 1) ||
+                     i == SPI_RETRY_NUMBER - 1)) {
                     ret = fts_fire_check_early_rx(rxbuf + dp, txlen - dp,
                                                   rxbuf[dp - 1]);
-                    if (!ret)
-                        memcpy(data, rxbuf + dp, datalen);
                     dev_info_ratelimited(ts_data->dev,
                         "fire-fts: early RX %02x leading=%u crc=%d\n",
                         cmd[0], rxbuf[dp - 1] & 1, ret);
                 }
                 if (ret < 0) {
                     failure = "crc";
-                    FTS_DEBUG("data read(addr:%x) crc abnormal,retry:%d",
-                              cmd[0], i);
                     udelay(CS_HIGH_DELAY);
                     continue;
                 }
             }
+            memcpy(data, rxbuf + dp, datalen);
             break;
         } else {
             failure = bus_ret ? "transfer" : "status";
