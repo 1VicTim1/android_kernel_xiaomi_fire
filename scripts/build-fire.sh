@@ -7,6 +7,8 @@ out=$(realpath -m "${FIRE_OUT:-$root/../out-fire-6.12}")
 jobs=${JOBS:-$(nproc)}
 case "${1:-image}" in
     check) targets=(drivers/spi/spi-mt65xx.o
+                    drivers/mtk-vendor/drivers/input/fingerprint/
+                    drivers/mtk-vendor/fire/fire_vibrator.o
                     drivers/mtk-vendor/drivers/input/touchscreen/focaltech_FT8720/
                     drivers/mtk-vendor/drivers/nfc/pn557/
                     drivers/mtk-vendor/drivers/misc/mediatek/ccmni/
@@ -124,6 +126,7 @@ unset KCONFIG_CONFIG
 bash scripts/kconfig/merge_config.sh -m -O "$out" arch/arm64/configs/gki_defconfig fire_6_12.fragment
 make O="$out" -j"$jobs" olddefconfig
 for option in SPI_MT65XX FIRE_TOUCHSCREEN_FT8720 RUST FIRE_MTK_SOUND \
+              MTK_FINGERPRINT_SUPPORT GOODIX_FINGERPRINT FPC_FINGERPRINT \
               SND_SOC_MT6768_MT6358 SND_SOC_MT6358 SND_SOC_AW87XXX \
               SND_SOC_SIA8152S NXP_NFC_PN8XT FIRE_MTK_CCCI MTK_NET_CCMNI \
               FIRE_MTK_CONN CFG80211; do

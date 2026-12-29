@@ -185,3 +185,25 @@ scripts/fire-hw-report.sh > fire-hw.txt on the host with authorized adb.
 Review the report for personal information before sharing. The script
 has not been exercised on a phone. Mobile data and Wi-Fi remain under
 investigation.
+
+## Two-device Fire follow-up
+
+The report showing 4b1119f65 predates audio and PN557 enablement. Retest
+both on the updated boot image. Goodix and FPC now build together because
+FPC identifies the shared SPI sensor before Goodix probes. FPC uses runtime
+PM during HAL clock requests. Vibration waits for its regulator and PN557
+preserves deferred GPIO probing. FT8725 checks readiness on normal unblank
+and retries calibration on timeout. CCMNI uses the modem generation when
+mdhif-type is absent and can read CLDMA capability from mddriver.
+
+JOBS=4 scripts/build-fire.sh check passed with the standalone LLVM 19
+environment after olddefconfig. The two existing audio Kconfig type
+warnings remain. No full boot image, phone or adb report run here.
+
+Use the same boot image on both phones. Check cold boot, touch before and
+after ten screen cycles and idle, fingerprint enrollment/unlock, short and
+long vibrations, NFC tag reading, speaker and microphone. With Wi-Fi off,
+check mobile data and compare CCMNI counters before and after a download.
+Capture scripts/fire-hw-report.sh separately for each phone. If Android
+adb is unavailable, run it in recovery immediately after the failure with
+pstore mounted and readable. Recovery live device state belongs to recovery.
