@@ -22,31 +22,7 @@ on post-fs-data
     chmod 0660 /dev/p73
     chown nfc nfc /dev/p73
 
-service vendor.nfc_hal_service /vendor/bin/hw/android.hardware.nqnfc-service.nxp
-    override
-    class hal
-    user nfc
-    group nfc oem_2912
-    disabled
-    interface aidl android.hardware.nfc.INfc/default
-
-on property:ro.boot.board_id=S98029AA1
-    setprop ro.boot.product.hardware.sku hcesim
-    setprop ro.vendor.se.type HCE,UICC
-    setprop ro.vendor.nfc.repair 1
-    start vendor.nfc_hal_service
-
-on property:ro.boot.board_id=S98029BA1
-    setprop ro.boot.product.hardware.sku hcesim
-    setprop ro.vendor.se.type HCE,UICC
-    setprop ro.vendor.nfc.repair 1
-    start vendor.nfc_hal_service
-
-on property:ro.boot.board_id=TBD
-    setprop ro.boot.product.hardware.sku hcesim
-    setprop ro.vendor.se.type HCE,UICC
-    setprop ro.vendor.nfc.repair 1
-    start vendor.nfc_hal_service
+# The vendor nfc-service-nxp.rc owns the service and board triggers.
 
 on post-fs-data
 #Thermal
