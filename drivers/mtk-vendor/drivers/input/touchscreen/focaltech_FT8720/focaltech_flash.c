@@ -1038,54 +1038,57 @@ _release_firmware:
     return ret;
 }
 
+/* Serialize recovery with boot download, display resume and ESD checks.
+ * Only queue from the IRQ thread. A queued EF report can be stale by
+ * the time the worker runs, so validate the boot state before writing.
+ */
+static DEFINE_SPINLOCK(fts_recover_lock);
+static struct workqueue_struct *fts_recover_wq;
+
+static void fts_fwrecover_work(struct work_struct *work)
+{
+    struct fts_upgrade *upg = fwupgrade;
+    struct fts_ts_data *ts;
+    u8 state = 0;
+    int ret;
+
+    if (!upg || !upg->setting_nf || !upg->fw)
+        return;
+
+    ts = upg->ts_data;
+    if (READ_ONCE(ts->fw_loading))
+        return;
+
+    /* Take an independent reference across the nested download helpers. */
+    disable_irq(ts->irq);
+    ret = fts_read_reg(0xD0, &state);
+    if (ret < 0 || state != upg->setting_nf->upgsts_boot)
+        goto out;
+    ret = fts_check_bootid();
+    if (ret < 0)
+        goto out;
+
+    ret = fts_fw_resume(false, FW_AUTO);
+    if (!ret)
+        fts_tp_state_recovery(ts);
+    else if (!READ_ONCE(ts->suspended))
+        fts_esdcheck_switch(ts, ENABLE);
+    pr_info_ratelimited("fire-touch: queued recovery ret=%d\n", ret);
+out:
+    enable_irq(ts->irq);
+}
+
+static DECLARE_WORK(fts_recover_work, fts_fwrecover_work);
+
 int fts_fw_recovery(void)
 {
-    int ret = 0;
-    u8 boot_state = 0;
-    struct fts_upgrade *upg = fwupgrade;
+    unsigned long flags;
 
-    FTS_INFO("check if boot recovery");
-    if (!upg || !upg->ts_data || !upg->setting_nf) {
-        FTS_ERROR("upg/ts_data/setting_nf is null");
-        return -EINVAL;
-    }
-
-    if (upg->ts_data->fw_loading) {
-        FTS_INFO("fw is loading, not download again");
-        return -EINVAL;
-    }
-
-    upg->ts_data->fw_is_running = false;
-    ret = fts_check_bootid();
-    if (ret < 0) {
-        FTS_ERROR("check boot id fail");
-        upg->ts_data->fw_is_running = true;
-        return ret;
-    }
-
-    ret = fts_read_reg(0xD0, &boot_state);
-    if (ret < 0) {
-        FTS_ERROR("read boot state failed, ret=%d", ret);
-        upg->ts_data->fw_is_running = true;
-        return ret;
-    }
-
-    if (boot_state != upg->setting_nf->upgsts_boot) {
-        FTS_INFO("not in boot mode(0x%x),exit", boot_state);
-        upg->ts_data->fw_is_running = true;
-        return -EIO;
-    }
-
-    FTS_INFO("abnormal situation,need download fw");
-    ret = fts_fw_resume(false, FW_AUTO);
-    if (ret < 0) {
-        FTS_ERROR("fts_fw_resume fail");
-        return ret;
-    }
-
-    fts_tp_state_recovery(upg->ts_data);
-    FTS_INFO("boot recovery pass");
-    return ret;
+    spin_lock_irqsave(&fts_recover_lock, flags);
+    if (fts_recover_wq)
+        queue_work(fts_recover_wq, &fts_recover_work);
+    spin_unlock_irqrestore(&fts_recover_lock, flags);
+    return 0;
 }
 
 int fts_enter_gesture_fw(void)
@@ -1435,7 +1438,10 @@ int fts_fwupg_init(struct fts_ts_data *ts_data)
     fwupgrade->ts_data = ts_data;
     INIT_WORK(&ts_data->fwupg_work, fts_fwupg_work);
     INIT_WORK(&ts_data->fwres_work, fts_fwres_work);
+    spin_lock_irq(&fts_recover_lock);
     queue_work(ts_data->ts_workqueue, &ts_data->fwupg_work);
+    fts_recover_wq = ts_data->ts_workqueue;
+    spin_unlock_irq(&fts_recover_lock);
 
     return 0;
 }
@@ -1443,7 +1449,12 @@ int fts_fwupg_init(struct fts_ts_data *ts_data)
 int fts_fwupg_exit(struct fts_ts_data *ts_data)
 {
     FTS_FUNC_ENTER();
+    spin_lock_irq(&fts_recover_lock);
+    fts_recover_wq = NULL;
+    spin_unlock_irq(&fts_recover_lock);
+    cancel_work_sync(&fts_recover_work);
     cancel_work_sync(&ts_data->fwupg_work);
+    cancel_work_sync(&ts_data->fwres_work);
 
     if (fwupgrade) {
         if (fwupgrade->fw_from_request) {

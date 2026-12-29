@@ -764,7 +764,6 @@ static int fts_read_touchdata(struct fts_ts_data *ts_data, u8 *buf)
         fts_release_all_finger();
         /* check if need recovery fw */
         fts_fw_recovery();
-        ts_data->fw_is_running = true;
         return 1;
     } else if (ret < 0) {
         FTS_ERROR("touch data(%x) abnormal,ret:%d", buf[1], ret);
