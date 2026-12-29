@@ -1085,7 +1085,7 @@ static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 	}
 
 	card->dev = &pdev->dev;
-#if 1 /* bind sia81xx aux_dev when present */
+#ifdef CONFIG_SND_SOC_SIA8152S
 	ret = soc_aux_init_only_sia81xx(pdev, card);
 	if (ret)
 		dev_err(&pdev->dev, "%s soc_aux_init_only_sia81xx fail %d\n",
