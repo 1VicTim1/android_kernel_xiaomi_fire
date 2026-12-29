@@ -56,3 +56,14 @@ gpu-flags := -DCONFIG_GPU_MT6768 -DCONFIG_MTK_GPU_MT6768_SUPPORT_MODULE=1 \
 	-I$(src)/drivers/mtk-vendor/drivers/misc/mediatek/include/mt-plat \
 	-I$(src)/drivers/mtk-vendor/drivers/misc/mediatek/include
 $(foreach file,$(fire-gpu-hal-y) $(fire-gpufreq-y) $(fire-gpufreq-mt6768-y),$(eval CFLAGS_$(file) += $(gpu-flags)))
+
+# Match the gadget-only PIO setup in fire_6_12.fragment.
+musb := drivers/usb/musb
+obj-m += musb_hdrc.o fire-musb-mtk.o drivers/usb/phy/phy-generic.o
+musb_hdrc-y := $(addprefix $(musb)/,musb_core.o musb_trace.o musb_gadget_ep0.o musb_gadget.o)
+musb_hdrc-$(CONFIG_DEBUG_FS) += $(musb)/musb_debugfs.o
+fire-musb-mtk-y := $(musb)/mediatek.o
+musb-flags := -DCONFIG_USB_MUSB_HDRC_MODULE=1 -DCONFIG_USB_MUSB_GADGET=1 \
+	-DCONFIG_USB_MUSB_MEDIATEK_MODULE=1 -DCONFIG_MUSB_PIO_ONLY=1 \
+	-DCONFIG_NOP_USB_XCEIV_MODULE=1 -I$(src)/$(musb)
+$(foreach file,$(musb_hdrc-y) $(fire-musb-mtk-y) drivers/usb/phy/phy-generic.o,$(eval CFLAGS_$(file) += $(musb-flags)))
