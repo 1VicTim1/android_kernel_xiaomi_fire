@@ -30,3 +30,4 @@ obj-$(CONFIG_FIRE_MTK_SOUND) += sound/soc/mediatek/mt6768/
 obj-$(CONFIG_FIRE_MTK_SOUND) += sound/soc/codecs/aw87xxx/
 obj-$(CONFIG_FIRE_MTK_SOUND) += sound/soc/codecs/sipa/
 obj-$(CONFIG_FIRE_MTK_SOUND) += sound/soc/mediatek/common/
+obj-$(CONFIG_FIRE_MTK_SOUND) += fire_accdet.o
