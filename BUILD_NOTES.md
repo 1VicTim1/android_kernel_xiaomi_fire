@@ -54,3 +54,46 @@ bash fire-codex.sh image
 * SHA-256 eb02d1a403ef49b63a71d6acf01b7159ce0e4cc2413ced60d08dd4256cf2ae9e
 * lz4 -t успешно. Распакованные 73 349 632 байта совпадают с Image по cmp.
 * Последующий коммит с результатами меняет только этот документ. При пересборке изменятся версия из git, отметка времени и автоматически создаваемый ключ подписи.
+
+## Отдельная ветка GKI для Android 16
+
+База драйверов — fire-audio-6.12, 8bef37740. Восстановление по тексту патча, с новой историей коммитов. Стандартная цель kernel_aarch64 больше не подмешивает fire_6_12.fragment. Для монолитной сборки по-прежнему нужны оба файла из раздела выше. Драйверы копируются из fire в отдельный каталог. Не используйте дерево fire как замену чистому common.
+
+### Проверка через Kbuild
+
+Проверенный исходный код Google — android16-6.12.93_r00, 57041e4a7e52342473871000827584f966d8cbd3, страницы 4 КиБ. Хост Debian 13, Clang/LLD и llvm-nm 19.1.7, rustc и rust-src 1.85.1, bindgen 0.71.1, libclang, libelf-dev, libdw-dev, libssl-dev, pahole, flex, bison, m4, bc, make, kmod, Python 3. После olddefconfig включены RUST, CFI_CLANG, WERROR, MODVERSIONS, EXTENDED_MODVERSIONS и DEBUG_INFO_BTF. Фрагмент телефона здесь не используется.
+
+```bash
+# Начните в каталоге, содержащем fire. Укажите в PATH LLVM без суффиксов версий.
+git clone --depth 1 -b android16-6.12.93_r00 https://android.googlesource.com/kernel/common ack
+export ARCH=arm64 LLVM=1
+out="$PWD/gki"
+make -C ack O="$out" gki_defconfig
+make -C ack O="$out" rustavailable olddefconfig
+make -C ack O="$out" -j3 modules_prepare
+JOBS=3 fire/fire-gki/build.sh "$out" "$PWD/fire-objects" --objects
+# Для финальной линковки нужны версии символов именно этой сборки.
+make -C ack O="$out" -j3 vmlinux modules
+JOBS=3 fire/fire-gki/build.sh "$out" "$PWD/fire-ko"
+fire/fire-gki/check-kmi.py ack fire-ko --abi ack/gki/aarch64/abi.stg
+```
+
+Используйте пустые каталоги для каждой проверки. Режим --objects читает modules.order, исключает определяемый modpost символ __this_module, проверяет повторные экспорты и циклы. Объекты 52 модулей прошли modules_check и проверку по 10 449 именам этого тега. Неизвестных символов нет. Проверка имён не подтверждает совпадение CRC. Для конкретного выпуска добавьте --raw путь/abi_symbollist.raw и --abi путь/abi.stg от одной и той же сборки. Проверка инструмента на Google 6lowpan.ko из сборки 13257114 (6.12.18) дала 0 расхождений из 29 с её ABI и 11 расхождений с ABI 6.12.93. Эти результаты относятся только к контрольному модулю.
+
+### Bazel и Kleaf
+
+В отдельном рабочем каталоге Android используйте манифест https://android.googlesource.com/kernel/manifest, ветку common-android16-6.12 и совместимую ревизию common. Для повторения проверки выше закрепите common на 57041e4a7e52. Для этого тега Google указывает Clang r536225 и Rust 1.82.0.p2. Нужен полный набор prebuilts из манифеста. В каталоге с исходниками fire выполните следующие команды.
+
+```bash
+fire-gki/kleaf.sh /path/to/android-kernel query
+fire-gki/kleaf.sh /path/to/android-kernel build --jobs=3
+```
+
+Проверено разрешение цели //fire_modules:fire_modules через tools/bazel query (Bazel 8.0.0, kernel/build 72896261a161). Список выходов генерируется из obj-m. Цель kernel_module использует //common:kernel_aarch64. Полная сборка Kleaf пока не подтверждена.
+
+### Границы проверки
+
+* Добавлены RTC, клавиши PMIC, eFuse, SPI, T-PHY, MUSB в режиме USB-устройства с PIO и generic PHY. Проверить пробуждение по кнопке, RTC, подключение USB, ADB, отключение и повторное подключение кабеля.
+* Драйвер зарядки публикует согласованный снимок показаний. В обычной сборке отсутствует вызов regmap_bulk_read для отладочного дампа 21 регистра, при DEBUG вызов сохранён. USB уведомляет о смене состояния. Проверить uevent и ток покоя с кабелем и без него, затем сравнить с монолитным ядром при одинаковой нагрузке и температуре.
+* GPU HAL и управление частотами не заменяют графический драйвер Mali. В модуле читается запрограммированная частота PLL. До запуска проверить DT и выбор AP вместо незавершённого пути GPUEB. Измерить частоты CPU и GPU, нагрев и время кадра под длительной нагрузкой. Таблицы частот и напряжений не менялись.
+* Требуются проверка DTB/DTBO конкретного устройства, ранняя загрузка модулей из vendor_boot, упаковка vendor_dlkm, графика, дисплей и остальные подсистемы. Это промежуточный набор драйверов, готовность к загрузке на телефоне не установлена. Прошивка не выполнялась.
