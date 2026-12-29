@@ -1,1 +1,0 @@
-sys.fire.boot_timeout    u:object_r:fire_bootguard_prop:s0 exact bool

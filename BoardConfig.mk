@@ -242,8 +242,3 @@ SOONG_CONFIG_mediatek_gadget_use_custom_usb_gadget_rc := true
 
 # HIDL interfaces exported by the MTK Power compatibility stub.
 DEVICE_MANIFEST_FILE += device/xiaomi/fire/configs/vintf/mtkpower-stub.xml
-
-# Only install the bootguard policy with the userdebug binary.
-ifeq ($(TARGET_BUILD_VARIANT),userdebug)
-SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/xiaomi/fire/sepolicy/bootguard
-endif

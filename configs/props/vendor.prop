@@ -302,7 +302,7 @@ persist.vendor.volte_support=1
 persist.vendor.xfrm_support=1
 ro.config.vc_call_vol_steps=11
 ro.telephony.default_network=9,9,9,9
-ro.telephony.iwlan_operation_mode=AP-assisted
+ro.telephony.iwlan_operation_mode=legacy
 ro.telephony.sim.count=2
 ro.vendor.md_auto_setup_ims=1
 ro.vendor.md_log_memdump_wait=15
@@ -312,6 +312,9 @@ ro.vendor.mtk_external_sim_only_slots=0
 ro.vendor.mtk_external_sim_support=1
 ro.vendor.mtk_lte_support=1
 ro.vendor.mtk_md1_support=9
+ro.vendor.num_md_protocol=2
+ro.vendor.mtk_world_phone_policy=0
+ro.vendor.mtk_md_world_mode_support=1
 ro.vendor.mtk_protocol1_rat_config=Lf/Lt/W/G
 ro.vendor.mtk_ps1_rat=Lf/Lt/W/G
 ro.vendor.mtk_ril_mode=c6m_1rild
@@ -322,7 +325,7 @@ ro.vendor.mtk_single_bin_modem_support=1
 ro.vendor.radio.max.multisim=dsds
 ro.vendor.sim_me_lock_mode=0
 telephony.active_modems.max_count=2
-telephony.lteOnCdmaDevice=0
+telephony.lteOnCdmaDevice=1
 
 # Power & Charging
 persist.vendor.quick.charge=1

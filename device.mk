@@ -56,6 +56,12 @@ PRODUCT_SHIPPING_API_LEVEL := 33
 PRODUCT_PACKAGES += \
     fastbootd
 
+# RIL
+ENABLE_VENDOR_RIL_SERVICE := true
+
+PRODUCT_COPY_FILES += \
+    frameworks/native/data/etc/android.hardware.telephony.ims.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.ims.xml
+
 # Overlays
 $(call inherit-product, hardware/mediatek/overlay/mssi.mk)
 
@@ -67,6 +73,8 @@ PRODUCT_PACKAGES += \
 
 DEVICE_PACKAGE_OVERLAYS += \
     $(LOCAL_PATH)/overlay-lineage
+
+PRODUCT_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay-product
 
 PRODUCT_ENFORCE_RRO_TARGETS := *
 
@@ -392,13 +400,6 @@ PRODUCT_COPY_FILES += $(call find-copy-subdir-files,*,vendor/xiaomi/fire/proprie
 PRODUCT_VENDOR_LINKER_CONFIG_FRAGMENTS += \
     $(LOCAL_PATH)/configs/linkerconfig/vendor.json
 
-# Temporary recovery timeout for Fire userdebug bring-up
-ifeq ($(TARGET_BUILD_VARIANT),userdebug)
-PRODUCT_PACKAGES += fire-bootguard
-endif
-
-# Fire first-boot userspace diagnostics
-ifneq (,$(filter userdebug eng,$(TARGET_BUILD_VARIANT)))
-PRODUCT_PACKAGES += logcatd
-PRODUCT_COPY_FILES += $(LOCAL_PATH)/configs/init/init.fire-bootlog.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/init.fire-bootlog.rc
-endif
+# Runtime dependencies of the Lineage Power HAL
+PRODUCT_SOONG_NAMESPACES += hardware/google/pixel/power-libperfmgr
+PRODUCT_PACKAGES += libperfmgr

@@ -1,8 +1,0 @@
-userdebug_or_eng(`
-    type fire_bootguard, domain, coredomain;
-    type fire_bootguard_exec, exec_type, system_file_type, file_type;
-    init_daemon_domain(fire_bootguard)
-    system_internal_prop(fire_bootguard_prop)
-    get_prop(fire_bootguard, boot_status_prop)
-    set_prop(fire_bootguard, fire_bootguard_prop)
-')

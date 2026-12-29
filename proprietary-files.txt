@@ -1033,6 +1033,8 @@ vendor/lib64/libratconfig.so|f0e51d8aa0dc55c11aa0bf117578fe8d49bdf64a
 vendor/lib64/librilfusion.so|7686ac9704d5e26fee597b808caf1ad7c1f548f6
 vendor/lib64/libsysenv.so|b508b24b42b344492a655b1a9a655029e67a3b35
 vendor/lib64/libtrm.so|dd3c688c4a0e4591c946ca12b789c949c9d3fa73
+vendor/lib64/libutinterface_custom_md.so|8c734408295b930191b1409a984d077865ba1d61
+vendor/lib64/libutinterface_md.so|b673efe34cccb49e963cd085ce04edbd63097e2b
 vendor/lib64/libverno.so|191df1813484ed621cac609ebe52dd41127d0750
 vendor/lib64/libwpfa.so|7df7dac1e4b4c0ddab533db575c012bb1f5fd271
 
