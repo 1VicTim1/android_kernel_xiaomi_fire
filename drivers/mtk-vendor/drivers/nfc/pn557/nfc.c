@@ -274,10 +274,10 @@ static const struct file_operations nfc_dev_fops = {
 };
 
 struct nfc_platform_data {
-    unsigned int irq_gpio;
-    unsigned int ven_gpio;
-    unsigned int firm_gpio;
-    unsigned int ese_pwr_gpio;
+    int irq_gpio;
+    int ven_gpio;
+    int firm_gpio;
+    int ese_pwr_gpio;
 //    struct pinctrl *pinctrl;
 //    struct pinctrl_state *req_clk;
 
@@ -290,20 +290,32 @@ static int nfc_parse_dt(struct device *dev,
     struct device_node *np = dev->of_node;
 
     data->irq_gpio = of_get_named_gpio(np, "nxp,pn557-irq", 0);
+    if (data->irq_gpio == -EPROBE_DEFER)
+        return -EPROBE_DEFER;
     if (!gpio_is_valid(data->irq_gpio))
             data->irq_gpio = of_get_named_gpio(np, "qcom,nq-irq", 0);
+    if (data->irq_gpio == -EPROBE_DEFER)
+        return -EPROBE_DEFER;
     if (!gpio_is_valid(data->irq_gpio))
             return -EINVAL;
 
     data->ven_gpio = of_get_named_gpio(np, "nxp,pn557-ven", 0);
+    if (data->ven_gpio == -EPROBE_DEFER)
+        return -EPROBE_DEFER;
     if (!gpio_is_valid(data->ven_gpio))
             data->ven_gpio = of_get_named_gpio(np, "qcom,nq-ven", 0);
+    if (data->ven_gpio == -EPROBE_DEFER)
+        return -EPROBE_DEFER;
     if (!gpio_is_valid(data->ven_gpio))
             return -EINVAL;
 
     data->firm_gpio = of_get_named_gpio(np, "nxp,pn557-fw-dwnld", 0);
+    if (data->firm_gpio == -EPROBE_DEFER)
+        return -EPROBE_DEFER;
     if (!gpio_is_valid(data->firm_gpio))
             data->firm_gpio = of_get_named_gpio(np, "qcom,nq-firm", 0);
+    if (data->firm_gpio == -EPROBE_DEFER)
+        return -EPROBE_DEFER;
     if (!gpio_is_valid(data->firm_gpio))
             return -EINVAL;
 
