@@ -1147,6 +1147,21 @@ static void fts_fwres_work(struct work_struct *work)
      */
     disable_irq(ts->irq);
     ret = fts_enter_normal_fw();
+    /* A completed download does not guarantee that the application
+     * responds at the pre-suspend SPI sampling point. Check before
+     * accepting interrupts and recalibrate only after a timeout.
+     */
+    if (!fts_fire_spi66 && fts_wait_tp_to_valid() < 0) {
+        dev_warn_ratelimited(ts->dev, "fire-fts: unblank timeout, reload=%d\n", ret);
+        if (ret < 0)
+            ret = fts_enter_normal_fw();
+        if (ret >= 0) {
+            msleep(50);
+            fts_fire_rate_test(ts->spi);
+            ret = fts_wait_tp_to_valid();
+        }
+        dev_info(ts->dev, "fire-fts: unblank revalidation %d\n", ret);
+    }
     enable_irq(ts->irq);
     if (ret < 0)
         dev_warn_ratelimited(ts->dev, "fire-fts: display reload failed %d\n", ret);
