@@ -1010,7 +1010,7 @@ static int fts_fw_resume(bool need_reset, enum FW_TYPE fw_type)
      */
     ret = fts_fw_download(fw_buf + app_off, fwlen - app_off, need_reset);
     pr_err("fts-dl resume: %d\n", ret);
-    if (ret < 0) {
+    if (ret < 0 && !fts_fire_spi66) {
         ret = fts_fire_download(upg->ts_data->spi, fw_buf + app_off,
                                 fwlen - app_off, need_reset);
         /* the boot-time read setting may have gone bad too: measure again */
@@ -1366,12 +1366,18 @@ static void fts_fwupg_work(struct work_struct *work)
     /* Keep an independent IRQ reference across the entire SPI sweep.
      * Each download attempt toggles the driver's own IRQ flag. */
     disable_irq(upg->ts_data->irq);
-    ret = fts_fire_download(upg->ts_data->spi, upg->fw, upg->fw_length,
-                            true);
+    if (fts_fire_spi66)
+        ret = fts_fw_download(upg->fw, upg->fw_length, true);
+    else
+        ret = fts_fire_download(upg->ts_data->spi, upg->fw, upg->fw_length,
+                                true);
+    dev_info(upg->ts_data->dev, "fire-fts: boot download %d\n", ret);
     if (ret >= 0) {
         msleep(50);
-        fts_fire_rate_test(upg->ts_data->spi);
+        if (!fts_fire_spi66)
+            fts_fire_rate_test(upg->ts_data->spi);
         ret = fts_wait_tp_to_valid();
+        dev_info(upg->ts_data->dev, "fire-fts: boot validation %d\n", ret);
     }
     enable_irq(upg->ts_data->irq);
     if (ret < 0) {

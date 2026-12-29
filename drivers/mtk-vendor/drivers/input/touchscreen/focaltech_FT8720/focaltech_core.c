@@ -94,6 +94,9 @@ struct notifier_block fts_psenable_nb;
 * Global variable or extern global variabls/functions
 *****************************************************************************/
 struct fts_ts_data *fts_data;
+bool fts_fire_spi66;
+module_param_named(spi66, fts_fire_spi66, bool, 0444);
+MODULE_PARM_DESC(spi66, "Use fixed mode 0 and DT frequency for Fire FT8725");
 int tp_sensor_flag;
 
 /*
@@ -2705,20 +2708,23 @@ static int fts_ts_probe(struct spi_device *spi)
     struct fts_ts_data *ts_data = NULL;
 
     FTS_INFO("Touch Screen(SPI BUS) driver prboe...");
-    /*
-     * The FT8725 of the 0c/0d panels only answers correctly in mode 3
-     * here (mode 0 gives bad CRCs). At 9.6 MHz reads fail their CRC
-     * now and then, at 4.8 MHz the 270 KB firmware download fails its
-     * ECC check; 1 MHz is still plenty for touch reports.
-     */
-    spi->mode = SPI_MODE_3;
-    spi->max_speed_hz = 1000000;
+    if (fts_fire_spi66) {
+        spi->mode = SPI_MODE_0;
+    } else {
+        /* Fire 6.12 calibration starts at 1 MHz before firmware load. */
+        spi->mode = SPI_MODE_3;
+        spi->max_speed_hz = 1000000;
+    }
     spi->bits_per_word = 8;
     ret = spi_setup(spi);
     if (ret) {
         FTS_ERROR("spi setup fail");
         return ret;
     }
+
+    dev_info(&spi->dev, "fire-fts: mode %u, %u Hz, calibration %s\n",
+             (unsigned int)spi->mode, spi->max_speed_hz,
+             fts_fire_spi66 ? "off" : "on");
 
     /* malloc memory for global struct variable */
     ts_data = (struct fts_ts_data *)kzalloc(sizeof(*ts_data), GFP_KERNEL);

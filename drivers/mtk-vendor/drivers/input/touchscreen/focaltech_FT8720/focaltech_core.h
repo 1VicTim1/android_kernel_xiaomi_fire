@@ -290,6 +290,7 @@ enum _FTS_GESTURE_BMODE {
 * Global variable or extern global variabls/functions
 *****************************************************************************/
 extern struct fts_ts_data *fts_data;
+extern bool fts_fire_spi66;
 
 /* communication interface */
 int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen);
