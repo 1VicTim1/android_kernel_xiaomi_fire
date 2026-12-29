@@ -415,7 +415,7 @@ void musb_g_tx(struct musb *musb, u8 epnum)
 
 	musb_ep_select(mbase, epnum);
 	req = next_request(musb_ep);
-	request = &req->request;
+	request = req ? &req->request : NULL;
 
 	csr = musb_readw(epio, MUSB_TXCSR);
 	musb_dbg(musb, "<== %s, txcsr %04x", musb_ep->end_point.name, csr);
@@ -436,7 +436,9 @@ void musb_g_tx(struct musb *musb, u8 epnum)
 	if (csr & MUSB_TXCSR_P_UNDERRUN) {
 		/* We NAKed, no big deal... little reason to care. */
 		csr |=	 MUSB_TXCSR_P_WZC_BITS;
-		csr &= ~(MUSB_TXCSR_P_UNDERRUN | MUSB_TXCSR_TXPKTRDY);
+		csr &= ~MUSB_TXCSR_P_UNDERRUN;
+		if (!IS_ENABLED(CONFIG_MUSB_PIO_ONLY))
+			csr &= ~MUSB_TXCSR_TXPKTRDY;
 		musb_writew(epio, MUSB_TXCSR, csr);
 		dev_vdbg(musb->controller, "underrun on ep%d, req %p\n",
 				epnum, request);
@@ -451,8 +453,13 @@ void musb_g_tx(struct musb *musb, u8 epnum)
 		return;
 	}
 
-	if (req) {
+	/* An old IN interrupt can race a new PIO queue. The final
+	 * packet is still owned by the controller until TXPKTRDY drops.
+	 */
+	if (IS_ENABLED(CONFIG_MUSB_PIO_ONLY) && (csr & MUSB_TXCSR_TXPKTRDY))
+		return;
 
+	if (req) {
 		trace_musb_req_tx(req);
 
 		if (dma && (csr & MUSB_TXCSR_DMAENAB)) {
@@ -485,6 +492,9 @@ void musb_g_tx(struct musb *musb, u8 epnum)
 			musb_writew(epio, MUSB_TXCSR, MUSB_TXCSR_MODE
 					| MUSB_TXCSR_TXPKTRDY);
 			request->zero = 0;
+			/* Complete the request on the ZLP's own TX interrupt. */
+			if (IS_ENABLED(CONFIG_MUSB_PIO_ONLY))
+				return;
 		}
 
 		if (request->actual == request->length) {
@@ -2066,6 +2076,9 @@ __acquires(musb->lock)
 	musb->is_suspended = 0;
 	MUSB_DEV_MODE(musb);
 	musb->address = 0;
+	musb->set_address = false;
+	musb->ackpend = 0;
+	musb->test_mode = false;
 	musb->ep0_state = MUSB_EP0_STAGE_SETUP;
 
 	musb->may_wakeup = 0;

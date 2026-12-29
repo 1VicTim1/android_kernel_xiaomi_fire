@@ -159,9 +159,21 @@ static irqreturn_t generic_interrupt(int irq, void *__hci)
 	struct musb *musb = __hci;
 
 	spin_lock_irqsave(&musb->lock, flags);
-	musb->int_usb = musb_clearb(musb->mregs, MUSB_INTRUSB);
-	musb->int_rx = musb_clearw(musb->mregs, MUSB_INTRRX);
-	musb->int_tx = musb_clearw(musb->mregs, MUSB_INTRTX);
+	/* MTK status registers are W1C. A shared IRQ must not consume
+	 * pending endpoints while the gadget has their interrupts masked.
+	 */
+	musb->int_usb = musb_readb(musb->mregs, MUSB_INTRUSB) &
+			musb_readb(musb->mregs, MUSB_INTRUSBE);
+	musb->int_tx = musb_readw(musb->mregs, MUSB_INTRTX) &
+		       musb_readw(musb->mregs, MUSB_INTRTXE);
+	musb->int_rx = musb_readw(musb->mregs, MUSB_INTRRX) &
+		       musb_readw(musb->mregs, MUSB_INTRRXE);
+
+	/* Complete all status reads before the MT6768 W1C sequence. */
+	mb();
+	musb_writew(musb->mregs, MUSB_INTRRX, musb->int_rx);
+	musb_writew(musb->mregs, MUSB_INTRTX, musb->int_tx);
+	musb_writeb(musb->mregs, MUSB_INTRUSB, musb->int_usb);
 
 	if ((musb->int_usb & MUSB_INTR_RESET) && !is_host_active(musb)) {
 		/* ep0 FADDR must be 0 when (re)entering peripheral mode */
@@ -191,7 +203,7 @@ static irqreturn_t mtk_musb_interrupt(int irq, void *dev_id)
 
 #if defined(CONFIG_USB_INVENTRA_DMA)
 	if (l1_ints & DMA_INT_STATUS)
-		retval = dma_controller_irq(irq, musb->dma_controller);
+		retval |= dma_controller_irq(irq, musb->dma_controller);
 #endif
 	return retval;
 }
@@ -295,7 +307,8 @@ static int mtk_musb_init(struct musb *musb)
 		    DMA_INTR_STATUS_MSK | DMA_INTR_UNMASK_SET_MSK);
 #endif
 	musb_writel(musb->mregs, USB_L1INTM, TX_INT_STATUS | RX_INT_STATUS |
-		    USBCOM_INT_STATUS | DMA_INT_STATUS);
+		    USBCOM_INT_STATUS |
+		    (IS_ENABLED(CONFIG_USB_INVENTRA_DMA) ? DMA_INT_STATUS : 0));
 	return 0;
 
 err_phy_power_on:
