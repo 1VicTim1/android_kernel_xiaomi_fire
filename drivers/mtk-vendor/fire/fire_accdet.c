@@ -63,7 +63,9 @@ static ssize_t name_show(struct device *dev, struct device_attribute *attr, char
 static ssize_t h2w_state_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct fire_accdet *ad = dev_get_drvdata(dev);
-	return sysfs_emit(buf, "%d\n", ad->last_state > 0 ? ad->last_state : 0);
+	int state = READ_ONCE(ad->last_state);
+
+	return sysfs_emit(buf, "%d\n", max(state, 0));
 }
 
 static DEVICE_ATTR_RO(name);
@@ -101,7 +103,7 @@ static long fire_accdet_ioctl(struct file *file, unsigned int cmd, unsigned long
 	case GET_BUTTON_STATUS:
 		return 0;
 	default:
-		return 0;
+		return -ENOTTY;
 	}
 }
 
@@ -191,10 +193,13 @@ static void fire_accdet_report_h2w(struct fire_accdet *ad, int state)
 static void fire_accdet_poll(struct work_struct *work)
 {
 	struct fire_accdet *ad = container_of(work, struct fire_accdet, poll_work.work);
-	u32 state_rg = accdet_read(ad, ACCDET_STATE_RG);
-	u32 irq_sts = accdet_read(ad, ACCDET_IRQ_STS);
-	u32 cur_ab = (state_rg >> 6) & 0x03;
+	u32 state_rg, irq_sts, cur_ab;
 	int raw_state;
+
+	if (regmap_read(ad->regmap, ACCDET_STATE_RG, &state_rg) ||
+	    regmap_read(ad->regmap, ACCDET_IRQ_STS, &irq_sts))
+		goto reschedule;
+	cur_ab = (state_rg >> 6) & 0x03;
 
 	if (irq_sts & 0x0D) {
 		accdet_write(ad, ACCDET_IRQ_STS, irq_sts | (0x0D << 8));
@@ -219,11 +224,12 @@ static void fire_accdet_poll(struct work_struct *work)
 
 	if (ad->stable_ticks >= 2 && raw_state != ad->last_state) {
 		WRITE_ONCE(fire_jack_state, raw_state);
-		ad->last_state = raw_state;
+		WRITE_ONCE(ad->last_state, raw_state);
 		dev_info(ad->dev, "h2w state -> %d (state_rg=0x%x)\n", raw_state, state_rg);
 		fire_accdet_report_h2w(ad, raw_state);
 	}
 
+reschedule:
 	schedule_delayed_work(&ad->poll_work, msecs_to_jiffies(200));
 }
 
@@ -265,6 +271,10 @@ static int fire_accdet_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	ret = misc_register(&fire_accdet_misc);
+	if (ret)
+		return dev_err_probe(ad->dev, ret, "cannot register accdet\n");
+
 	ad->switch_class = class_create("switch");
 	if (!IS_ERR(ad->switch_class)) {
 		ad->h2w_dev = device_create_with_groups(ad->switch_class, NULL,
@@ -274,7 +284,6 @@ static int fire_accdet_probe(struct platform_device *pdev)
 			ad->h2w_dev = NULL;
 	}
 
-	misc_register(&fire_accdet_misc);
 	ad->last_state = -1;
 	ad->pending_state = -1;
 	platform_set_drvdata(pdev, ad);
