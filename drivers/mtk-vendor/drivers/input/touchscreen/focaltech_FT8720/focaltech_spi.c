@@ -259,6 +259,8 @@ int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
     u32 txlen = 0;
     u32 txlen_need = datalen + SPI_HEADER_LENGTH + ts_data->dummy_byte;
     u8 ctrl = READ_CMD;
+    const char *failure = "transfer";
+    int bus_ret = 0;
     u32 dp = 0;
 
     if (!cmd || !cmdlen || !data || !datalen) {
@@ -299,13 +301,15 @@ int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
     }
 
     for (i = 0; i < SPI_RETRY_NUMBER; i++) {
-        ret = fts_spi_transfer(txbuf, rxbuf, txlen);
+        bus_ret = fts_spi_transfer(txbuf, rxbuf, txlen);
+        ret = bus_ret;
         if ((0 == ret) && ((rxbuf[3] & 0xA0) == 0)) {
             memcpy(data, &rxbuf[dp], datalen);
             /* crc check */
             if (ctrl & DATA_CRC_EN) {
                 ret = rdata_check(&rxbuf[dp], txlen - dp);
                 if (ret < 0) {
+                    failure = "crc";
                     FTS_DEBUG("data read(addr:%x) crc abnormal,retry:%d",
                               cmd[0], i);
                     udelay(CS_HIGH_DELAY);
@@ -314,6 +318,7 @@ int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
             }
             break;
         } else {
+            failure = bus_ret ? "transfer" : "status";
             FTS_DEBUG("data read(addr:%x) status:%x,retry:%d,ret:%d",
                       cmd[0], rxbuf[3], i, ret);
             ret = -EIO;
@@ -322,9 +327,9 @@ int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen)
     }
 
     if (ret < 0) {
-        FTS_ERROR("data read(addr:%x) %s,status:%x,ret:%d", cmd[0],
-                  (i >= SPI_RETRY_NUMBER) ? "crc abnormal" : "fail",
-                  rxbuf[3], ret);
+        dev_err_ratelimited(ts_data->dev,
+                            "fire-fts: read %02x failed: %s, status=%02x spi=%d\n",
+                            cmd[0], failure, rxbuf[3], bus_ret);
     }
 
 err_read:
