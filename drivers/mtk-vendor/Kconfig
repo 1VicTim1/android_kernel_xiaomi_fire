@@ -56,12 +56,13 @@ config MTK_MT6382_BDG
 	  VESA DSC; it is configured over SPI.
 
 config DRM_PANEL_FIRE_M19A_42_03_0D
-	bool "CSOT m19a 42-03-0d DSC video mode panel"
+	bool "Xiaomi fire M19A Tianma 0a and CSOT 0c/0d DSC panels"
 	depends on FIRE_MTK_VENDOR_DRM
 	default y
 	help
-	  FT8720 1080x2460 panel of Xiaomi fire behind the MT6382 bridge,
-	  reported by LK as dsi_panel_m19a_42_03_0d_dsc_vdo.
+	  1080x2460 panels behind the MT6382 bridge. The active DSI
+	  endpoint selects Tianma NT36672C or CSOT FT8725. Keep the
+	  original config name for existing fire defconfigs.
 
 config FIRE_MTK_VENDOR_GPU
 	bool "Mali-G52 GPU (MediaTek r49p1 DDK) and its MTK helpers"
@@ -93,7 +94,7 @@ config FIRE_TOUCHSCREEN_FT8720
 	default y
 	help
 	  FocalTech FT8720 TDDI touch controller on SPI, used with the CSOT
-	  m19a 42-03-0b/0d panels (focaltech,fts in the stock DT).
+	  m19a 42-03-0b/0c/0d panels (focaltech,fts in the stock DT).
 
 config FIRE_SPI_MT65XX_VENDOR
 	bool "MediaTek SPI controller, vendor driver"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * CSOT FT8720 1080x2460 DSC video mode panel of Xiaomi Redmi 12 (fire),
- * "dsi_panel_m19a_42_03_0d_dsc_vdo", driven through the MT6382 bridge.
+ * Xiaomi Redmi 12 (fire) 1080x2460 DSC panels through the MT6382 bridge.
+ * Tianma NT36672C (0a) and CSOT FT8725 (0c and 0d).
  *
  * Timings, DSC and mtk_panel_params values match the stock 6.6 vendor
  * module; the command sequences match it and the 4.19 LCM driver.
@@ -31,15 +31,26 @@
 #define PHYSICAL_WIDTH		69336
 #define PHYSICAL_HEIGHT		157932
 
-#define HFP			172
 #define HSA			16
-#define HBP			22
 #define VSA			10
-#define VBP			20
 
 #define DATA_RATE		770
 
+/* IDs returned by the stock MTK_GET_LCM_INDEX ioctl. */
+enum fire_panel_id {
+	FIRE_TM_0A = 1,
+	FIRE_CSOT_0C = 3,
+	FIRE_CSOT_0D = 4,
+};
+
+struct fire_panel_desc {
+	enum fire_panel_id id;
+	const struct drm_display_mode *modes;
+	struct mtk_panel_params *params;
+};
+
 struct lcm {
+	const struct fire_panel_desc *desc;
 	struct device *dev;
 	struct drm_panel panel;
 	struct backlight_device *backlight;
@@ -85,6 +96,9 @@ static void lcm_dcs_write(struct lcm *ctx, const void *data, size_t len)
 		ret = mipi_dsi_dcs_write_buffer(dsi, data, len);
 	else
 		ret = mipi_dsi_generic_write(dsi, data, len);
+	/* Stock LCM push_table waits after multi-parameter writes. */
+	if (ret >= 0 && len > 2 && ctx->desc->id != FIRE_CSOT_0D)
+		usleep_range(1000, 1100);
 	if (ret < 0) {
 		dev_err(ctx->dev, "error %zd writing seq: %*ph\n",
 			ret, (int)len, data);
@@ -107,7 +121,7 @@ static void lcm_cmd2_disable(struct lcm *ctx)
 	lcm_dcs_write_seq_static(ctx, 0xFF, 0xFF, 0xFF, 0xFF);
 }
 
-static void lcm_panel_init(struct lcm *ctx)
+static void csot_panel_init(struct lcm *ctx)
 {
 	gpiod_set_value(ctx->reset_gpio, 1);
 	usleep_range(3000, 3100);
@@ -167,8 +181,209 @@ static void lcm_panel_init(struct lcm *ctx)
 	lcm_dcs_write_seq_static(ctx, 0x35, 0x00);
 	lcm_dcs_write_seq_static(ctx, 0x11, 0x00);
 	lcm_dcs_write_seq_static(ctx, 0x11, 0x00);
-	msleep(95);
+	/* MoonL1ght fire issue 2: LK's FT8725 wake sequence for 0c. */
+	msleep(ctx->desc->id == FIRE_CSOT_0C ? 100 : 95);
 	lcm_dcs_write_seq_static(ctx, 0x29, 0x00);
+	if (ctx->desc->id == FIRE_CSOT_0C)
+		msleep(20);
+}
+
+/*
+ * Tianma NT36672C, MediaTek 4.19 LCM dsi_panel_m19a_36_02_0a_dsc_vdo.
+ * Copyright (C) 2015 MediaTek Inc. Keep page selects and repeated writes.
+ */
+static void tm_panel_init(struct lcm *ctx)
+{
+	gpiod_set_value(ctx->reset_gpio, 0);
+	usleep_range(5000, 5100);
+	gpiod_set_value(ctx->reset_gpio, 1);
+	usleep_range(5000, 5100);
+	gpiod_set_value(ctx->reset_gpio, 0);
+	usleep_range(5000, 5100);
+	gpiod_set_value(ctx->reset_gpio, 1);
+	usleep_range(10000, 10100);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0x20);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x69, 0x90);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0x23);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x00, 0x60);
+	lcm_dcs_write_seq_static(ctx, 0x01, 0x84);
+	lcm_dcs_write_seq_static(ctx, 0x05, 0x2D);
+	lcm_dcs_write_seq_static(ctx, 0x06, 0x00);
+	lcm_dcs_write_seq_static(ctx, 0x07, 0x00);
+	lcm_dcs_write_seq_static(ctx, 0x08, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x09, 0xF8);
+	lcm_dcs_write_seq_static(ctx, 0x11, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x12, 0x9F);
+	lcm_dcs_write_seq_static(ctx, 0x15, 0x65);
+	lcm_dcs_write_seq_static(ctx, 0x16, 0x0B);
+	lcm_dcs_write_seq_static(ctx, 0x0A, 0xFF);
+	lcm_dcs_write_seq_static(ctx, 0x0B, 0xFF);
+	lcm_dcs_write_seq_static(ctx, 0x0C, 0xFF);
+	lcm_dcs_write_seq_static(ctx, 0x0D, 0x3F);
+	lcm_dcs_write_seq_static(ctx, 0x19, 0x13);
+	lcm_dcs_write_seq_static(ctx, 0x1A, 0x13);
+	lcm_dcs_write_seq_static(ctx, 0x1B, 0x13);
+	lcm_dcs_write_seq_static(ctx, 0x1C, 0x13);
+	lcm_dcs_write_seq_static(ctx, 0x1D, 0x13);
+	lcm_dcs_write_seq_static(ctx, 0x1E, 0x15);
+	lcm_dcs_write_seq_static(ctx, 0x1F, 0x15);
+	lcm_dcs_write_seq_static(ctx, 0x20, 0x2A);
+	lcm_dcs_write_seq_static(ctx, 0x21, 0x2A);
+	lcm_dcs_write_seq_static(ctx, 0x22, 0x2A);
+	lcm_dcs_write_seq_static(ctx, 0x23, 0x2A);
+	lcm_dcs_write_seq_static(ctx, 0x24, 0x3F);
+	lcm_dcs_write_seq_static(ctx, 0x25, 0x3F);
+	lcm_dcs_write_seq_static(ctx, 0x26, 0x3F);
+	lcm_dcs_write_seq_static(ctx, 0x27, 0x3F);
+	lcm_dcs_write_seq_static(ctx, 0x28, 0x3F);
+	lcm_dcs_write_seq_static(ctx, 0x29, 0x04);
+	lcm_dcs_write_seq_static(ctx, 0x2A, 0x0F);
+	lcm_dcs_write_seq_static(ctx, 0x2B, 0x0D);
+	lcm_dcs_write_seq_static(ctx, 0x30, 0xFF);
+	lcm_dcs_write_seq_static(ctx, 0x31, 0xFF);
+	lcm_dcs_write_seq_static(ctx, 0x32, 0xFD);
+	lcm_dcs_write_seq_static(ctx, 0x33, 0xFB);
+	lcm_dcs_write_seq_static(ctx, 0x34, 0xF8);
+	lcm_dcs_write_seq_static(ctx, 0x35, 0xF5);
+	lcm_dcs_write_seq_static(ctx, 0x36, 0xF4);
+	lcm_dcs_write_seq_static(ctx, 0x36, 0xF4);
+	lcm_dcs_write_seq_static(ctx, 0x37, 0xF3);
+	lcm_dcs_write_seq_static(ctx, 0x38, 0xF2);
+	lcm_dcs_write_seq_static(ctx, 0x39, 0xF1);
+	lcm_dcs_write_seq_static(ctx, 0x3A, 0xEF);
+	lcm_dcs_write_seq_static(ctx, 0x3B, 0xEC);
+	lcm_dcs_write_seq_static(ctx, 0x3D, 0xE9);
+	lcm_dcs_write_seq_static(ctx, 0x3F, 0xE5);
+	lcm_dcs_write_seq_static(ctx, 0x40, 0xE5);
+	lcm_dcs_write_seq_static(ctx, 0x41, 0xE5);
+	lcm_dcs_write_seq_static(ctx, 0x45, 0xFF);
+	lcm_dcs_write_seq_static(ctx, 0x46, 0xFE);
+	lcm_dcs_write_seq_static(ctx, 0x47, 0xE6);
+	lcm_dcs_write_seq_static(ctx, 0x48, 0xCE);
+	lcm_dcs_write_seq_static(ctx, 0x49, 0xB6);
+	lcm_dcs_write_seq_static(ctx, 0x4A, 0xB2);
+	lcm_dcs_write_seq_static(ctx, 0x4B, 0xA7);
+	lcm_dcs_write_seq_static(ctx, 0x4C, 0x9D);
+	lcm_dcs_write_seq_static(ctx, 0x4D, 0x92);
+	lcm_dcs_write_seq_static(ctx, 0x4E, 0x88);
+	lcm_dcs_write_seq_static(ctx, 0x4F, 0x7D);
+	lcm_dcs_write_seq_static(ctx, 0x50, 0x73);
+	lcm_dcs_write_seq_static(ctx, 0x51, 0x68);
+	lcm_dcs_write_seq_static(ctx, 0x52, 0x66);
+	lcm_dcs_write_seq_static(ctx, 0x53, 0x66);
+	lcm_dcs_write_seq_static(ctx, 0x54, 0x66);
+	lcm_dcs_write_seq_static(ctx, 0x58, 0xFF);
+	lcm_dcs_write_seq_static(ctx, 0x59, 0xFE);
+	lcm_dcs_write_seq_static(ctx, 0x5A, 0xF3);
+	lcm_dcs_write_seq_static(ctx, 0x5B, 0xE7);
+	lcm_dcs_write_seq_static(ctx, 0x5C, 0xDC);
+	lcm_dcs_write_seq_static(ctx, 0x5D, 0xD8);
+	lcm_dcs_write_seq_static(ctx, 0x5E, 0xD3);
+	lcm_dcs_write_seq_static(ctx, 0x5F, 0xCD);
+	lcm_dcs_write_seq_static(ctx, 0x60, 0xC8);
+	lcm_dcs_write_seq_static(ctx, 0x61, 0xC3);
+	lcm_dcs_write_seq_static(ctx, 0x62, 0xBE);
+	lcm_dcs_write_seq_static(ctx, 0x63, 0xB8);
+	lcm_dcs_write_seq_static(ctx, 0x64, 0xB3);
+	lcm_dcs_write_seq_static(ctx, 0x65, 0xB2);
+	lcm_dcs_write_seq_static(ctx, 0x66, 0xB2);
+	lcm_dcs_write_seq_static(ctx, 0x67, 0xB2);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0x24);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x4D, 0x03);
+	lcm_dcs_write_seq_static(ctx, 0x4E, 0x39);
+	lcm_dcs_write_seq_static(ctx, 0x4F, 0x3C);
+	lcm_dcs_write_seq_static(ctx, 0x53, 0x39);
+	lcm_dcs_write_seq_static(ctx, 0x7B, 0x8F);
+	lcm_dcs_write_seq_static(ctx, 0x7D, 0x04);
+	lcm_dcs_write_seq_static(ctx, 0x80, 0x04);
+	lcm_dcs_write_seq_static(ctx, 0x81, 0x04);
+	lcm_dcs_write_seq_static(ctx, 0xA0, 0x0F);
+	lcm_dcs_write_seq_static(ctx, 0xA2, 0x10);
+	lcm_dcs_write_seq_static(ctx, 0xA4, 0x04);
+	lcm_dcs_write_seq_static(ctx, 0xA5, 0x04);
+	lcm_dcs_write_seq_static(ctx, 0xC6, 0xC0);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0x25);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x18, 0x20);
+	lcm_dcs_write_seq_static(ctx, 0xD7, 0x82);
+	lcm_dcs_write_seq_static(ctx, 0xDA, 0x02);
+	lcm_dcs_write_seq_static(ctx, 0xDD, 0x02);
+	lcm_dcs_write_seq_static(ctx, 0xE0, 0x02);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0x26);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x80, 0x09);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0x2A);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x20, 0x49);
+	lcm_dcs_write_seq_static(ctx, 0x28, 0xAE);
+	lcm_dcs_write_seq_static(ctx, 0x29, 0x1A);
+	lcm_dcs_write_seq_static(ctx, 0x2A, 0x6D);
+	lcm_dcs_write_seq_static(ctx, 0x2F, 0x06);
+	lcm_dcs_write_seq_static(ctx, 0x30, 0x1C);
+	lcm_dcs_write_seq_static(ctx, 0x31, 0x60);
+	lcm_dcs_write_seq_static(ctx, 0x33, 0x88);
+	lcm_dcs_write_seq_static(ctx, 0x34, 0xB0);
+	lcm_dcs_write_seq_static(ctx, 0x36, 0xBC);
+	lcm_dcs_write_seq_static(ctx, 0x37, 0xAB);
+	lcm_dcs_write_seq_static(ctx, 0x39, 0xB8);
+	lcm_dcs_write_seq_static(ctx, 0x3A, 0x1C);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0x2B);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0xB7, 0x33);
+	lcm_dcs_write_seq_static(ctx, 0xB8, 0x0E);
+	lcm_dcs_write_seq_static(ctx, 0xC0, 0x02);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0xC0);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x9C, 0x11);
+	lcm_dcs_write_seq_static(ctx, 0x9D, 0x11);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0xE0);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x35, 0x82);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0xF0);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0xF0);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x1C, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x33, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x5A, 0x00);
+	lcm_dcs_write_seq_static(ctx, 0x9C, 0x17);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0x27);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x44, 0x00);
+	lcm_dcs_write_seq_static(ctx, 0x40, 0x20);
+	lcm_dcs_write_seq_static(ctx, 0x40, 0x20);
+	lcm_dcs_write_seq_static(ctx, 0x41, 0x30);
+
+	lcm_dcs_write_seq_static(ctx, 0xFF, 0x10);
+	lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
+	lcm_dcs_write_seq_static(ctx, 0x3B, 0x03, 0x14, 0x36, 0x04, 0x04);
+	lcm_dcs_write_seq_static(ctx, 0x36, 0x00);
+	lcm_dcs_write_seq_static(ctx, 0xB0, 0x00);
+	lcm_dcs_write_seq_static(ctx, 0xC0, 0x03);
+	lcm_dcs_write_seq_static(ctx, 0xC1, 0x89, 0x28, 0x00, 0x14, 0x00, 0xAA, 0x02, 0x0E, 0x00,
+				 0x71, 0x00, 0x07, 0x05, 0x0E, 0x05, 0x16);
+	lcm_dcs_write_seq_static(ctx, 0xC2, 0x1B, 0xA0);
+	lcm_dcs_write_seq_static(ctx, 0x51, 0x07, 0xFF);
+	lcm_dcs_write_seq_static(ctx, 0x53, 0x2C);
+	lcm_dcs_write_seq_static(ctx, 0x55, 0x00);
+	lcm_dcs_write_seq_static(ctx, 0x11, 0x00);
+	msleep(100);
+	lcm_dcs_write_seq_static(ctx, 0x29, 0x00);
+	msleep(20);
 }
 
 static int lcm_disable(struct drm_panel *panel)
@@ -406,11 +621,16 @@ static int lcm_unprepare(struct drm_panel *panel)
 	 * the rails away under it leaves the chip refusing its firmware
 	 * download on the next power up, with a black screen.
 	 */
-	prox = fire_fts_flag(&fts_4n_proximity_status);
-	gest = fire_fts_flag(&fts_4n_gesture_status);
+	prox = ctx->desc->id != FIRE_TM_0A && fire_fts_flag(&fts_4n_proximity_status);
+	gest = ctx->desc->id != FIRE_TM_0A && fire_fts_flag(&fts_4n_gesture_status);
 	pr_err("fire-panel: proximity %d gesture %d\n", prox, gest);
 
-	if (!prox) {
+	if (ctx->desc->id == FIRE_TM_0A) {
+		lcm_dcs_write_seq_static(ctx, 0x28);
+		msleep(20);
+		lcm_dcs_write_seq_static(ctx, 0x10);
+		msleep(120);
+	} else if (!prox) {
 		lcm_cmd2_enable(ctx);
 		lcm_dcs_write_seq_static(ctx, 0x28);
 		msleep(35);
@@ -428,6 +648,8 @@ static int lcm_unprepare(struct drm_panel *panel)
 	mutex_unlock(&ctx->bl_lock);
 	if (!prox && !gest) {
 		gpiod_set_value(ctx->biasn_gpio, 0);
+		if (ctx->desc->id == FIRE_TM_0A)
+			usleep_range(1000, 1100);
 		gpiod_set_value(ctx->biasp_gpio, 0);
 		usleep_range(5000, 5100);
 	}
@@ -446,23 +668,34 @@ static int lcm_prepare(struct drm_panel *panel)
 	if (ctx->prepared)
 		return 0;
 
-	gpiod_set_value(ctx->reset_gpio, 0);
-	usleep_range(3000, 3100);
-	gpiod_set_value(ctx->biasp_gpio, 1);
-	usleep_range(2000, 2100);
-	gpiod_set_value(ctx->biasn_gpio, 1);
-	usleep_range(2000, 2100);
+	if (ctx->desc->id == FIRE_TM_0A) {
+		gpiod_set_value(ctx->biasp_gpio, 1);
+		usleep_range(1000, 1100);
+		gpiod_set_value(ctx->biasn_gpio, 1);
+		usleep_range(10000, 10100);
+		tm_panel_init(ctx);
+	} else {
+		gpiod_set_value(ctx->reset_gpio, 0);
+		usleep_range(3000, 3100);
+		gpiod_set_value(ctx->biasp_gpio, 1);
+		usleep_range(2000, 2100);
+		gpiod_set_value(ctx->biasn_gpio, 1);
+		usleep_range(2000, 2100);
+		csot_panel_init(ctx);
+	}
 
-	lcm_panel_init(ctx);
+	ret = ctx->error;
+	if (ret < 0) {
+		/* Do not light a panel that failed to leave sleep mode. */
+		ctx->prepared = true;
+		lcm_unprepare(panel);
+		return ret;
+	}
 	mutex_lock(&ctx->bl_lock);
 	fire_ktd_on(ctx);
 	mutex_unlock(&ctx->bl_lock);
 	if (ctx->bl_level)
 		schedule_work(&ctx->bl_work);
-
-	ret = ctx->error;
-	if (ret < 0)
-		lcm_unprepare(panel);
 
 	ctx->prepared = true;
 	mtk_panel_tch_rst(panel);
@@ -486,27 +719,34 @@ static int lcm_enable(struct drm_panel *panel)
 	return 0;
 }
 
-#define LCM_MODE(_clock, _vfp) {				\
+#define LCM_MODE(_clock, _vfp, _hfp, _hbp, _vbp) {				\
 	.clock = _clock,					\
 	.hdisplay = FRAME_WIDTH,				\
-	.hsync_start = FRAME_WIDTH + HFP,			\
-	.hsync_end = FRAME_WIDTH + HFP + HSA,			\
-	.htotal = FRAME_WIDTH + HFP + HSA + HBP,		\
+	.hsync_start = FRAME_WIDTH + (_hfp),			\
+	.hsync_end = FRAME_WIDTH + (_hfp) + HSA,			\
+	.htotal = FRAME_WIDTH + (_hfp) + HSA + (_hbp),		\
 	.vdisplay = FRAME_HEIGHT,				\
 	.vsync_start = FRAME_HEIGHT + (_vfp),			\
 	.vsync_end = FRAME_HEIGHT + (_vfp) + VSA,		\
-	.vtotal = FRAME_HEIGHT + (_vfp) + VSA + VBP,		\
+	.vtotal = FRAME_HEIGHT + (_vfp) + VSA + (_vbp),		\
 }
 
 /* 60 Hz is the default; the order matches the stock module. */
 static const struct drm_display_mode lcm_modes[] = {
-	LCM_MODE(289321, 1248),		/* 60 Hz */
-	LCM_MODE(291178, 18),		/* 90 Hz */
-	LCM_MODE(290404, 2200),		/* 48 Hz */
-	LCM_MODE(289785, 3750),		/* 36 Hz */
+	LCM_MODE(289321, 1248, 172, 22, 20),		/* 60 Hz */
+	LCM_MODE(291178, 18, 172, 22, 20),		/* 90 Hz */
+	LCM_MODE(290404, 2200, 172, 22, 20),		/* 48 Hz */
+	LCM_MODE(289785, 3750, 172, 22, 20),		/* 36 Hz */
 };
 
-#define LCM_EXT_PARAMS(_vfp_low_power) {			\
+static const struct drm_display_mode tm_modes[] = {
+	LCM_MODE(289988, 1290, 170, 16, 10),	/* 60 Hz */
+	LCM_MODE(292372, 54, 170, 16, 10),	/* 90 Hz */
+	LCM_MODE(291680, 2260, 170, 16, 10),	/* 48 Hz */
+	LCM_MODE(291219, 3830, 170, 16, 10),	/* 36 Hz */
+};
+
+#define LCM_EXT_PARAMS(_id, _vfp_low_power) {			\
 	.vfp_low_power = _vfp_low_power,			\
 	.cust_esd_check = 1,					\
 	.esd_check_enable = 1,					\
@@ -533,16 +773,16 @@ static const struct drm_display_mode lcm_modes[] = {
 		.slice_height = 20,				\
 		.slice_width = 540,				\
 		.chunk_size = 540,				\
-		.xmit_delay = 512,				\
+		.xmit_delay = (_id) == FIRE_TM_0A ? 170 : 512,				\
 		.dec_delay = 526,				\
 		.scale_value = 32,				\
-		.increment_interval = 488,			\
+		.increment_interval = (_id) == FIRE_TM_0A ? 113 : 488,			\
 		.decrement_interval = 7,			\
 		.line_bpg_offset = 12,				\
 		.nfl_bpg_offset = 1294,				\
 		.slice_bpg_offset = 1302,			\
 		.initial_offset = 6144,				\
-		.final_offset = 4336,				\
+		.final_offset = (_id) == FIRE_TM_0A ? 7072 : 4336,				\
 		.flatness_minqp = 3,				\
 		.flatness_maxqp = 12,				\
 		.rc_model_size = 8192,				\
@@ -562,33 +802,77 @@ static const struct drm_display_mode lcm_modes[] = {
 		.hbp = 14,					\
 		.vfp_lp_dyn = 2526,				\
 	},							\
-	.lcm_index = 4,						\
+	.lcm_index = (_id),						\
 }
 
-static struct mtk_panel_params ext_params[] = {
-	LCM_EXT_PARAMS(2200),
-	LCM_EXT_PARAMS(2200),
-	LCM_EXT_PARAMS(0),
-	LCM_EXT_PARAMS(0),
+static_assert(ARRAY_SIZE(tm_modes) == ARRAY_SIZE(lcm_modes));
+
+static struct mtk_panel_params tm_0a_params[] = {
+	LCM_EXT_PARAMS(FIRE_TM_0A, 2260),
+	LCM_EXT_PARAMS(FIRE_TM_0A, 2260),
+	LCM_EXT_PARAMS(FIRE_TM_0A, 0),
+	LCM_EXT_PARAMS(FIRE_TM_0A, 0),
+};
+static_assert(ARRAY_SIZE(tm_0a_params) == ARRAY_SIZE(lcm_modes));
+
+static const struct fire_panel_desc tm_0a = {
+	.id = FIRE_TM_0A,
+	.modes = tm_modes,
+	.params = tm_0a_params,
 };
 
-static_assert(ARRAY_SIZE(ext_params) == ARRAY_SIZE(lcm_modes));
+static struct mtk_panel_params csot_0c_params[] = {
+	LCM_EXT_PARAMS(FIRE_CSOT_0C, 2200),
+	LCM_EXT_PARAMS(FIRE_CSOT_0C, 2200),
+	LCM_EXT_PARAMS(FIRE_CSOT_0C, 0),
+	LCM_EXT_PARAMS(FIRE_CSOT_0C, 0),
+};
+static_assert(ARRAY_SIZE(csot_0c_params) == ARRAY_SIZE(lcm_modes));
+
+static const struct fire_panel_desc csot_0c = {
+	.id = FIRE_CSOT_0C,
+	.modes = lcm_modes,
+	.params = csot_0c_params,
+};
+
+static struct mtk_panel_params csot_0d_params[] = {
+	LCM_EXT_PARAMS(FIRE_CSOT_0D, 2200),
+	LCM_EXT_PARAMS(FIRE_CSOT_0D, 2200),
+	LCM_EXT_PARAMS(FIRE_CSOT_0D, 0),
+	LCM_EXT_PARAMS(FIRE_CSOT_0D, 0),
+};
+static_assert(ARRAY_SIZE(csot_0d_params) == ARRAY_SIZE(lcm_modes));
+
+static const struct fire_panel_desc csot_0d = {
+	.id = FIRE_CSOT_0D,
+	.modes = lcm_modes,
+	.params = csot_0d_params,
+};
 
 static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 				 void *handle, unsigned int level)
 {
-	/* 11-bit brightness */
-	char bl_tb[] = { 0x51, level >> 3, level & 0x7 };
+	struct lcm *ctx = READ_ONCE(fire_lcm);
+	char bl_tb[3] = { 0x51 };
 
 	if (!cb)
 		return -EINVAL;
 
+	if (!ctx)
+		return -ENODEV;
+
+	level = min(level, 2047U);
+	if (ctx->desc->id == FIRE_TM_0A) {
+		bl_tb[1] = level >> 8;
+		bl_tb[2] = level & 0xff;
+	} else {
+		bl_tb[1] = level >> 3;
+		bl_tb[2] = level & 7;
+	}
 	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
 	pr_debug("fire-panel: drm backlight %u\n", level);
-	if (fire_lcm) {
-		WRITE_ONCE(fire_lcm->bl_level, level);
-		schedule_work(&fire_lcm->bl_work);
-	}
+	WRITE_ONCE(ctx->bl_level, level);
+	schedule_work(&ctx->bl_work);
 	return 0;
 }
 
@@ -596,6 +880,7 @@ static int mtk_panel_ext_param_set(struct drm_panel *panel,
 				   struct drm_connector *connector,
 				   unsigned int mode)
 {
+	const struct fire_panel_desc *desc = panel_to_lcm(panel)->desc;
 	struct mtk_panel_ext *ext = find_panel_ext(panel);
 	struct drm_display_mode *m;
 	unsigned int i = 0;
@@ -609,8 +894,8 @@ static int mtk_panel_ext_param_set(struct drm_panel *panel,
 
 	vrefresh = drm_mode_vrefresh(m);
 	for (i = 0; i < ARRAY_SIZE(lcm_modes); i++) {
-		if (drm_mode_vrefresh(&lcm_modes[i]) == vrefresh) {
-			ext->params = &ext_params[i];
+		if (drm_mode_vrefresh(&desc->modes[i]) == vrefresh) {
+			ext->params = &desc->params[i];
 			return 0;
 		}
 	}
@@ -644,7 +929,7 @@ static int lcm_get_modes(struct drm_panel *panel,
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(lcm_modes); i++) {
-		mode = drm_mode_duplicate(connector->dev, &lcm_modes[i]);
+		mode = drm_mode_duplicate(connector->dev, &panel_to_lcm(panel)->desc->modes[i]);
 		if (!mode)
 			return -ENOMEM;
 		drm_mode_set_name(mode);
@@ -703,6 +988,9 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ctx = devm_kzalloc(dev, sizeof(*ctx), GFP_KERNEL);
 	if (!ctx)
 		return -ENOMEM;
+	ctx->desc = device_get_match_data(dev);
+	if (!ctx->desc)
+		return -ENODEV;
 	mutex_init(&ctx->bl_lock);
 	INIT_WORK(&ctx->bl_work, fire_bl_work);
 
@@ -764,7 +1052,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	}
 
 	mtk_panel_tch_handle_reg(&ctx->panel);
-	ret = mtk_panel_ext_create(dev, &ext_params[0], &ext_funcs, &ctx->panel);
+	ret = mtk_panel_ext_create(dev, &ctx->desc->params[0], &ext_funcs, &ctx->panel);
 	if (ret < 0) {
 		mipi_dsi_detach(dsi);
 		drm_panel_remove(&ctx->panel);
@@ -787,7 +1075,9 @@ static void lcm_remove(struct mipi_dsi_device *dsi)
 }
 
 static const struct of_device_id lcm_of_match[] = {
-	{ .compatible = "csot,dsi_panel_m19a_42_03_0d_dsc_vdo", },
+	{ .compatible = "tm,dsi_panel_m19a_36_02_0a_dsc_vdo", .data = &tm_0a },
+	{ .compatible = "csot,dsi_panel_m19a_42_03_0c_dsc_vdo", .data = &csot_0c },
+	{ .compatible = "csot,dsi_panel_m19a_42_03_0d_dsc_vdo", .data = &csot_0d },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, lcm_of_match);
@@ -802,5 +1092,5 @@ static struct mipi_dsi_driver lcm_driver = {
 };
 module_mipi_dsi_driver(lcm_driver);
 
-MODULE_DESCRIPTION("CSOT m19a 42-03-0d DSC video mode panel (Xiaomi fire)");
+MODULE_DESCRIPTION("Xiaomi fire M19A Tianma 0a and CSOT 0c/0d DSC panels");
 MODULE_LICENSE("GPL");

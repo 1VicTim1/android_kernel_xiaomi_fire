@@ -77,3 +77,11 @@ fts_8720-y := $(addprefix $(touch_dir)/focaltech_,core.o ex_fun.o ex_mode.o gest
 
 # GKI supplies DMA heaps but does not enable the system heap provider.
 obj-m += drivers/dma-buf/heaps/system_heap.o drivers/mtk-vendor/fire/fire_mtk_heaps.o
+
+drm_dir := drivers/mtk-vendor/drivers/gpu/drm
+obj-m += $(drm_dir)/mediatek/mediatek_v2/mtk_panel_ext.o
+obj-m += fire-m19a.o
+fire-m19a-y := $(drm_dir)/panel/panel-fire-m19a.o
+panel-flags := -DCONFIG_MTK_CMDQ_MBOX_EXT_MODULE=1 -DCONFIG_MTK_MT6382_BDG_MODULE=1
+CFLAGS_$(drm_dir)/mediatek/mediatek_v2/mtk_panel_ext.o += $(panel-flags)
+CFLAGS_$(fire-m19a-y) += $(panel-flags)

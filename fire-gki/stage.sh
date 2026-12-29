@@ -35,6 +35,11 @@ cp -p --parents -t "$dest" drivers/mtk-vendor/drivers/input/keyboard/mtk-kpd.c \
 
 cp -p --parents -t "$dest" drivers/dma-buf/heaps/system_heap.c drivers/mtk-vendor/fire/fire_mtk_heaps.c
 
+drm=drivers/mtk-vendor/drivers/gpu/drm
+cp -p --parents -t "$dest" "$drm"/mediatek/mediatek_v2/mtk_panel_ext.{c,h} \
+    "$drm"/panel/panel-fire-m19a.c \
+    drivers/mtk-vendor/include/{uapi/drm/mediatek_drm.h,linux/soc/mediatek/mtk-cmdq-ext.h,linux/mailbox/mtk-cmdq-mailbox-ext.h}
+
 gpu=drivers/mtk-vendor/drivers/gpu/mediatek
 cp -p --parents -t "$dest" "$gpu"/hal/mtk_gpu_utility.c \
     "$gpu"/gpufreq/v2_legacy/{gpufreq_v2_legacy,gpufreq_history_legacy,gpufreq_debug_legacy,gpufreq_history_mt6768,gpuppm_legacy,gpufreq_mt6768}.c
