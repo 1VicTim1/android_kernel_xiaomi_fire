@@ -22,7 +22,7 @@
 #include "../common/mtk-afe-fe-dai.h"
 #include "../common/mtk-sp-pcm-ops.h"
 #include "../common/mtk-sram-manager.h"
-#include "../common/mtk-mmap-ion.h"
+#include "../common/mtk-afe-mmap.h"
 
 #include "mt6768-afe-common.h"
 #include "mt6768-afe-clk.h"
@@ -318,12 +318,38 @@ int mt6768_get_memif_pbuf_size(struct snd_pcm_substream *substream)
 		return MT6768_MEMIF_PBUF_SIZE_32_BYTES;
 }
 
+static int mt6768_hw_params(struct snd_pcm_substream *substream,
+			     struct snd_pcm_hw_params *params,
+			     struct snd_soc_dai *dai)
+{
+	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
+	struct mtk_base_afe_memif *memif = &afe->memif[dai->id];
+	int ret;
+
+	ret = mtk_ring_setup(memif, substream, afe->dev);
+	if (ret)
+		return ret;
+	ret = mtk_afe_fe_hw_params(substream, params, dai);
+	if (ret)
+		mtk_ring_free(memif, substream);
+	return ret;
+}
+
+static int mt6768_hw_free(struct snd_pcm_substream *substream,
+			   struct snd_soc_dai *dai)
+{
+	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
+
+	mtk_ring_free(&afe->memif[dai->id], substream);
+	return mtk_afe_fe_hw_free(substream, dai);
+}
+
 /* FE DAIs */
 static const struct snd_soc_dai_ops mt6768_memif_dai_ops = {
 	.startup	= mt6768_fe_startup,
 	.shutdown	= mt6768_fe_shutdown,
-	.hw_params	= mtk_afe_fe_hw_params,
-	.hw_free	= mtk_afe_fe_hw_free,
+	.hw_params	= mt6768_hw_params,
+	.hw_free	= mt6768_hw_free,
 #if defined(CONFIG_SND_SOC_MTK_AUDIO_DSP)
 	.prepare	= mt6768_fe_prepare,
 #else
@@ -1066,7 +1092,7 @@ static int mt6768_mmap_dl_scene_get(struct snd_kcontrol *kcontrol,
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
 	struct mt6768_afe_private *afe_priv = afe->platform_priv;
 
-	ucontrol->value.integer.value[0] = afe_priv->mmap_playback_state;
+	ucontrol->value.integer.value[0] = READ_ONCE(afe_priv->mmap_playback_state);
 	return 0;
 }
 
@@ -1079,21 +1105,11 @@ static int mt6768_mmap_dl_scene_set(struct snd_kcontrol *kcontrol,
 	int memif_num = MT6768_MMAP_DL_MEMIF;
 	struct mtk_base_afe_memif *memif = &afe->memif[memif_num];
 
-	afe_priv->mmap_playback_state = ucontrol->value.integer.value[0];
+	bool enabled = !!ucontrol->value.integer.value[0];
 
-	if (afe_priv->mmap_playback_state == 1) {
-		unsigned long phy_addr = 0;
-		void *vir_addr = NULL;
-
-		mtk_get_mmap_dl_buffer(&phy_addr, &vir_addr);
-
-		if (phy_addr != 0x0 && vir_addr != NULL)
-			memif->use_mmap_share_mem = 1;
-	} else
-		memif->use_mmap_share_mem = 0;
-
-	dev_info(afe->dev, "%s(), state %d, mem %d\n", __func__,
-		afe_priv->mmap_playback_state, memif->use_mmap_share_mem);
+	guard(mutex)(&memif->ring_lock);
+	WRITE_ONCE(afe_priv->mmap_playback_state, enabled);
+	memif->use_mmap_share_mem = enabled ? 1 : 0;
 	return 0;
 }
 
@@ -1104,7 +1120,7 @@ static int mt6768_mmap_ul_scene_get(struct snd_kcontrol *kcontrol,
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
 	struct mt6768_afe_private *afe_priv = afe->platform_priv;
 
-	ucontrol->value.integer.value[0] = afe_priv->mmap_record_state;
+	ucontrol->value.integer.value[0] = READ_ONCE(afe_priv->mmap_record_state);
 	return 0;
 }
 
@@ -1117,21 +1133,11 @@ static int mt6768_mmap_ul_scene_set(struct snd_kcontrol *kcontrol,
 	int memif_num = MT6768_MMAP_UL_MEMIF;
 	struct mtk_base_afe_memif *memif = &afe->memif[memif_num];
 
-	afe_priv->mmap_record_state = ucontrol->value.integer.value[0];
+	bool enabled = !!ucontrol->value.integer.value[0];
 
-	if (afe_priv->mmap_record_state == 1) {
-		unsigned long phy_addr = 0;
-		void *vir_addr = NULL;
-
-		mtk_get_mmap_ul_buffer(&phy_addr, &vir_addr);
-
-		if (phy_addr != 0x0 && vir_addr != NULL)
-			memif->use_mmap_share_mem = 2;
-	} else
-		memif->use_mmap_share_mem = 0;
-
-	dev_info(afe->dev, "%s(), state %d, mem %d\n", __func__,
-		afe_priv->mmap_playback_state, memif->use_mmap_share_mem);
+	guard(mutex)(&memif->ring_lock);
+	WRITE_ONCE(afe_priv->mmap_record_state, enabled);
+	memif->use_mmap_share_mem = enabled ? 2 : 0;
 	return 0;
 }
 
@@ -1157,10 +1163,11 @@ static int mt6768_dl_mmap_fd_get(struct snd_kcontrol *kcontrol,
 	int memif_num = MT6768_MMAP_DL_MEMIF;
 	struct mtk_base_afe_memif *memif = &afe->memif[memif_num];
 
-	ucontrol->value.integer.value[0] = (memif->use_mmap_share_mem == 1) ?
-						mtk_get_mmap_dl_fd() : 0;
-	//dev_info(afe->dev, "%s, fd %d\n", __func__,
-	//ucontrol->value.integer.value[0]);
+	int fd = mtk_ring_fd(memif);
+
+	if (fd < 0 && fd != -ENODATA)
+		return fd;
+	ucontrol->value.integer.value[0] = fd == -ENODATA ? 0 : fd;
 	return 0;
 }
 
@@ -1178,10 +1185,11 @@ static int mt6768_ul_mmap_fd_get(struct snd_kcontrol *kcontrol,
 	int memif_num = MT6768_MMAP_UL_MEMIF;
 	struct mtk_base_afe_memif *memif = &afe->memif[memif_num];
 
-	ucontrol->value.integer.value[0] = (memif->use_mmap_share_mem == 2) ?
-						mtk_get_mmap_ul_fd() : 0;
-	//dev_info(afe->dev, "%s, fd %d\n", __func__,
-	//ucontrol->value.integer.value[0]);
+	int fd = mtk_ring_fd(memif);
+
+	if (fd < 0 && fd != -ENODATA)
+		return fd;
+	ucontrol->value.integer.value[0] = fd == -ENODATA ? 0 : fd;
 	return 0;
 }
 
@@ -2243,10 +2251,8 @@ static int mt6768_afe_pcm_platform_probe(struct snd_soc_component *platform)
 
 const struct snd_soc_component_driver mt6768_afe_component = {
 	.name = AFE_PCM_NAME,
-	.open = mtk_afe_pcm_open,
 	.pointer = mtk_afe_pcm_pointer,
 	.pcm_construct = mtk_afe_pcm_new,
-	.pcm_destruct = mtk_afe_pcm_free,
 	.probe = mt6768_afe_pcm_platform_probe,
 };
 
@@ -3359,6 +3365,7 @@ static int mt6768_afe_pcm_dev_probe(struct platform_device *pdev)
 	}
 
 	for (i = 0; i < afe->memif_size; i++) {
+		mutex_init(&afe->memif[i].ring_lock);
 		afe->memif[i].data = &memif_data[i];
 		afe->memif[i].irq_usage = -1;
 	}

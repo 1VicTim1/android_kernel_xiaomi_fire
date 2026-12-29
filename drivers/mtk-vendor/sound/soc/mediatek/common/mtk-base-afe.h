@@ -250,6 +250,9 @@ struct mtk_base_afe_memif {
 	bool ack_enable;
 	int (*ack)(struct snd_pcm_substream *substream);
 	int use_mmap_share_mem;  // 1: dl, 2: ul
+	struct mutex ring_lock;
+	struct file *ring_file;
+	struct snd_dma_buffer *managed_dma;
 	bool vow_barge_in_enable;
 	bool vow_barge_in_using_dram;
 	bool scp_ultra_enable;
