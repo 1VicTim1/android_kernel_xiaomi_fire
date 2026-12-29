@@ -82,7 +82,6 @@ int mtk_audio_sram_init(struct device *dev,
 	const __be32 *regaddr_p;
 	u64 regaddr64, size64;
 	int i = 0;
-	int ret;
 
 	if (!ops->set_sram_mode) {
 		dev_err(sram->dev, "%s(), ops->set_sram_mode == NULL\n",

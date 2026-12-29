@@ -572,10 +572,13 @@ SND_SOC_DAILINK_DEFS(mt6768_link_30,
 	DAILINK_COMP_ARRAY(COMP_CPU("snd-soc-dummy-dai")),
 	DAILINK_COMP_ARRAY(COMP_CODEC("snd-soc-dummy", "snd-soc-dummy-dai")),
 	DAILINK_COMP_ARRAY(COMP_PLATFORM("18050000.mtk-btcvsd-snd")));
+#ifdef CONFIG_SND_SOC_MTK_AUDIO_DSP
+#ifdef CONFIG_MTK_AUDIO_TUNNELING_SUPPORT
 SND_SOC_DAILINK_DEFS(mt6768_link_31,
 	DAILINK_COMP_ARRAY(COMP_CPU("audio_task_offload_dai")),
 	DAILINK_COMP_ARRAY(COMP_CODEC("snd-soc-dummy", "snd-soc-dummy-dai")),
 	DAILINK_COMP_ARRAY(COMP_PLATFORM("mt_soc_offload_common")));
+#endif
 SND_SOC_DAILINK_DEFS(mt6768_link_32,
 	DAILINK_COMP_ARRAY(COMP_CPU("audio_task_voip_dai")),
 	DAILINK_COMP_ARRAY(COMP_CODEC("snd-soc-dummy", "snd-soc-dummy-dai")),
@@ -596,14 +599,19 @@ SND_SOC_DAILINK_DEFS(mt6768_link_36,
 	DAILINK_COMP_ARRAY(COMP_CPU("audio_task_capture_ul1_dai")),
 	DAILINK_COMP_ARRAY(COMP_CODEC("snd-soc-dummy", "snd-soc-dummy-dai")),
 	DAILINK_COMP_ARRAY(COMP_PLATFORM("snd_audio_dsp")));
+#endif
+#ifdef CONFIG_MTK_VOW_SUPPORT
 SND_SOC_DAILINK_DEFS(mt6768_link_37,
 	DAILINK_COMP_ARRAY(COMP_CPU("snd-soc-dummy-dai")),
 	DAILINK_COMP_ARRAY(COMP_CODEC(NULL, "mt6358-snd-codec-vow")),
 	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+#endif
+#ifdef CONFIG_SND_SOC_MTK_SCP_SMARTPA
 SND_SOC_DAILINK_DEFS(mt6768_link_38,
 	DAILINK_COMP_ARRAY(COMP_CPU("snd-soc-dummy-dai")),
 	DAILINK_COMP_ARRAY(COMP_CODEC("snd-soc-dummy", "snd-soc-dummy-dai")),
 	DAILINK_COMP_ARRAY(COMP_PLATFORM("snd_scp_spk")));
+#endif
 
 static struct snd_soc_dai_link mt6768_mt6358_dai_links[] = {
 	/* Front End DAI links */

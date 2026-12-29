@@ -69,7 +69,7 @@ ssize_t sipa_turning_up_write(struct file *fl, const char __user *buf, size_t le
     cmd = (struct dev_comm_data *)priv->up.data;
     priv->up.len = DEV_COMM_DATA_LEN(cmd);
     priv->up.flag = true;
-    pr_info("[ info] %s: datalen:%d payload len:%d\n", __func__, len, priv->up.len);
+    pr_info("[ info] %s: datalen:%zu payload len:%d\n", __func__, len, priv->up.len);
     wake_up_interruptible(&priv->up.wq);
     mutex_unlock(&priv->up.lock);
 
@@ -166,7 +166,7 @@ ssize_t sipa_turning_down_write(struct file *fl, const char __user *buf, size_t 
     cmd = (struct dev_comm_data *)priv->down.data;
     priv->down.len = DEV_COMM_DATA_LEN(cmd);
     priv->down.flag = true;
-    pr_info("[ info] %s: datalen:%d payload len:%d\n", __func__, len, priv->up.len);
+    pr_info("[ info] %s: datalen:%zu payload len:%d\n", __func__, len, priv->up.len);
     wake_up_interruptible(&priv->down.wq);
 
     return len; 
