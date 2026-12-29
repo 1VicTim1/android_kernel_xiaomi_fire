@@ -479,9 +479,10 @@ static void mtk_spi_set_cs(struct spi_device *spi, bool enable)
 	}
 }
 
-static void mtk_spi_prepare_transfer(struct spi_controller *host,
+static void mtk_spi_prepare_transfer(struct spi_device *spi,
 				     u32 speed_hz)
 {
+	struct spi_controller *host = spi->controller;
 	u32 div, sck_time, reg_val;
 	struct mtk_spi *mdata = spi_controller_get_devdata(host);
 
@@ -501,6 +502,25 @@ static void mtk_spi_prepare_transfer(struct spi_controller *host,
 		reg_val |= (((sck_time - 1) & 0xffff)
 			   << SPI_CFG2_SCK_LOW_OFFSET);
 		writel(reg_val, mdata->base + SPI_CFG2_REG);
+
+		/*
+		 * Fire uses a shared Novatek/FocalTech DT node without a
+		 * CS setup delay. Give FTS one full SCK period before the
+		 * first edge, following the MTK 6.6 default. Recompute it
+		 * when the panel driver changes SPI speed during FW load.
+		 */
+		if (mdata->dev_comp == &mt6765_compat && !spi->cs_setup.value &&
+		    spi->dev.driver && !strcmp(spi->dev.driver->name, "fts_ts") &&
+		    of_device_is_compatible(spi->dev.of_node, "focaltech,fts")) {
+			u32 setup = min_t(u32, 2 * sck_time, 0x10000) - 1;
+
+			reg_val = readl(mdata->base + SPI_CFG0_REG);
+			reg_val &= GENMASK(15, 0);
+			reg_val |= setup << SPI_ADJUST_CFG0_CS_SETUP_OFFSET;
+			writel(reg_val, mdata->base + SPI_CFG0_REG);
+			dev_info_once(&spi->dev, "fire-fts: CS setup %u clocks at %u Hz\n",
+				      setup + 1, speed_hz);
+		}
 	} else {
 		reg_val = readl(mdata->base + SPI_CFG0_REG);
 		reg_val &= ~(0xff << SPI_CFG0_SCK_HIGH_OFFSET);
@@ -632,7 +652,7 @@ static int mtk_spi_fifo_transfer(struct spi_controller *host,
 	mdata->cur_transfer = xfer;
 	mdata->xfer_len = min(MTK_SPI_MAX_FIFO_SIZE, xfer->len);
 	mdata->num_xfered = 0;
-	mtk_spi_prepare_transfer(host, xfer->speed_hz);
+	mtk_spi_prepare_transfer(spi, xfer->speed_hz);
 	mtk_spi_setup_packet(host);
 
 	if (xfer->tx_buf) {
@@ -665,7 +685,7 @@ static int mtk_spi_dma_transfer(struct spi_controller *host,
 	mdata->cur_transfer = xfer;
 	mdata->num_xfered = 0;
 
-	mtk_spi_prepare_transfer(host, xfer->speed_hz);
+	mtk_spi_prepare_transfer(spi, xfer->speed_hz);
 
 	cmd = readl(mdata->base + SPI_CMD_REG);
 	if (xfer->tx_buf)
@@ -961,7 +981,7 @@ static int mtk_spi_mem_exec_op(struct spi_mem *mem,
 
 	mtk_spi_reset(mdata);
 	mtk_spi_hw_init(mem->spi->controller, mem->spi);
-	mtk_spi_prepare_transfer(mem->spi->controller, mem->spi->max_speed_hz);
+	mtk_spi_prepare_transfer(mem->spi, mem->spi->max_speed_hz);
 
 	reg_val = readl(mdata->base + SPI_CFG3_IPM_REG);
 	/* opcode byte len */
