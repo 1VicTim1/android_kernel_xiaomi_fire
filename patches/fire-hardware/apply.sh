@@ -3,14 +3,14 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../../.." && pwd)
 cd "$root"
-repos=(hardware/xiaomi vendor/xiaomi/fire)
-files=(fingerprint.patch vendor.patch)
+repos=(hardware/xiaomi vendor/xiaomi/fire hardware/xiaomi)
+files=(fingerprint.patch vendor.patch fingerprint-registration.patch)
 rc=vendor/xiaomi/fire/proprietary/vendor/etc/init/nfc-service-nxp.rc
 for needle in 'service vendor.nfc_hal_service /vendor/bin/hw/android.hardware.nqnfc-service.nxp' 'ro.boot.board_id=S98029AA1' 'ro.boot.board_id=S98029BA1' 'start vendor.nfc_hal_service'; do
     grep -Fq "$needle" "$rc" || { echo "Unexpected NFC init configuration: $rc" >&2; exit 1; }
 done
 pending=()
-for i in 0 1; do
+for i in "${!files[@]}"; do
     patch="$here/${files[i]}"
     repo="${repos[i]}"
     if git -C "$repo" apply --reverse --check "$patch" 2>/dev/null; then

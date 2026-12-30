@@ -1,0 +1,26 @@
+diff --git a/aidl/fingerprint/Fingerprint.cpp b/aidl/fingerprint/Fingerprint.cpp
+index cf98a29..f4266dd 100644
+--- a/aidl/fingerprint/Fingerprint.cpp
++++ b/aidl/fingerprint/Fingerprint.cpp
+@@ -137,4 +137,5 @@ fingerprint_device_t* Fingerprint::openFingerprintHal(const char* class_name,
+     ALOGD("Opening fingerprint hal library...");
+-    if (hw_get_module_by_class(module_id, class_name, &hw_mdl) != 0) {
+-        ALOGE("Can't open fingerprint HW Module");
++    const int rc = hw_get_module_by_class(module_id, class_name, &hw_mdl);
++    if (rc != 0) {
++        ALOGE("Cannot load %s.%s fingerprint module: %d", module_id, class_name, rc);
+         return nullptr;
+@@ -212,2 +213,13 @@ void Fingerprint::notify(const fingerprint_msg_t* msg) {
+ ndk::ScopedAStatus Fingerprint::getSensorProps(std::vector<SensorProps>* out) {
++    // Registration triggers a system_server cleanup session immediately.
++    // Retry discovery before publishing a side sensor to the framework.
++    if (mSensorType == FingerprintSensorType::POWER_BUTTON && !mDevice) {
++        openSensor();
++        if (!mDevice) {
++            ALOGE("Side fingerprint sensor unavailable at registration");
++            out->clear();
++            return ndk::ScopedAStatus::ok();
++        }
++    }
++
+     std::vector<common::ComponentInfo> componentInfo = {
