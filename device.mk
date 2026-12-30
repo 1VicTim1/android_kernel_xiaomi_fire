@@ -63,7 +63,12 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.telephony.ims.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.ims.xml
 
 # Overlays
-$(call inherit-product, hardware/mediatek/overlay/mssi.mk)
+# Fire MT6768 — MediaTek overlay configuration
+BOARD_SHIPPING_API_LEVEL := 33
+TARGET_BOARD_PLATFORM := mt6768
+include hardware/mediatek/overlay/mssi.mk
+BOARD_SHIPPING_API_LEVEL :=
+TARGET_BOARD_PLATFORM :=
 
 PRODUCT_PACKAGES += \
     CarrierConfigOverlayFire \
