@@ -48,7 +48,7 @@ struct lcm {
 	/* backlight driver (KTD3136/LM3697), set up by LK; no kernel driver */
 	struct i2c_client *ktd;
 	u8 ktd_mode, ktd_lsb, ktd_msb;
-	bool ktd_off, bl_probed, bl_is_lm3697;
+	bool bl_restore_pending, bl_suspended, bl_probed, bl_is_lm3697;
 	/* brightness from mediatek_v2 (11 bit), applied to the LM3697 */
 	struct work_struct bl_work;
 	struct mutex bl_lock;
@@ -187,20 +187,6 @@ static int lcm_disable(struct drm_panel *panel)
 	return 0;
 }
 
-/*
- * The backlight driver (KTD3136 or LM3697, LK sets up whichever is
- * fitted) keeps its LEDs lit over the powered down panel. Switch it off
- * over I2C and put LK's values back on power up; the chip stays
- * powered, so the rest of its setup is kept.
- *  - KTD3136: what the stock ktd3136_bl does for brightness 0
- *    (ratio LSB/MSB 0, MODE 0x00);
- *  - LM3697: clear the bank enables (CTRL_ENABLE 0x24).
- */
-#define KTD_REG_MODE		0x02
-#define KTD_REG_LSB		0x04
-#define KTD_REG_MSB		0x05
-#define LM3697_CTRL_ENABLE	0x24
-
 static void fire_bl_find(struct lcm *ctx)
 {
 	static const char *const compats[] = {
@@ -224,109 +210,18 @@ static void fire_bl_find(struct lcm *ctx)
 		       c->adapter->nr, c->addr, v);
 		if (v >= 0) {
 			ctx->ktd = c;
-			ctx->bl_is_lm3697 = i == 1;
+			ctx->bl_is_lm3697 =
+				of_device_is_compatible(c->dev.of_node, "ti,lm3697") ||
+				of_device_is_compatible(c->dev.of_node, "mediatek,ti,lm3697");
 			return;
 		}
 		put_device(&c->dev);
 	}
 }
 
-static void fire_ktd_off(struct lcm *ctx)
-{
-	if (!ctx->ktd && !ctx->bl_probed) {
-		ctx->bl_probed = true;
-		fire_bl_find(ctx);
-	}
-	if (!ctx->ktd || ctx->ktd_off)
-		return;
-
-	if (ctx->bl_is_lm3697) {
-		ctx->ktd_mode = i2c_smbus_read_byte_data(ctx->ktd,
-							 LM3697_CTRL_ENABLE);
-		if (i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_ENABLE, 0) < 0)
-			return;
-	} else {
-		ctx->ktd_mode = i2c_smbus_read_byte_data(ctx->ktd, KTD_REG_MODE);
-		ctx->ktd_lsb = i2c_smbus_read_byte_data(ctx->ktd, KTD_REG_LSB);
-		ctx->ktd_msb = i2c_smbus_read_byte_data(ctx->ktd, KTD_REG_MSB);
-		if (i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_LSB, 0) < 0)
-			return;
-		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MSB, 0);
-		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MODE, 0x00);
-	}
-	ctx->ktd_off = true;
-	pr_err("fire-panel: backlight off (%#x %#x %#x)\n",
-	       ctx->ktd_mode, ctx->ktd_msb, ctx->ktd_lsb);
-}
-
-static void fire_ktd_on(struct lcm *ctx)
-{
-	if (!ctx->ktd || !ctx->ktd_off)
-		return;
-	if (ctx->bl_is_lm3697) {
-		i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_ENABLE,
-					  ctx->ktd_mode);
-	} else {
-		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MODE, ctx->ktd_mode);
-		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MSB, ctx->ktd_msb);
-		i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_LSB, ctx->ktd_lsb);
-	}
-	ctx->ktd_off = false;
-}
-
-/*
- * On the LM3697 boards the LEDs follow the chip's own brightness
- * registers, not the 0x51 DCS value: write it there too (11 bit, bank B
- * LSB bits 2:0 + MSB), as the stock mtk_leds lm3697 backend does.
- */
-/* LK puts both LED strings on bank B (OUTPUT_CONFIG 0x03) */
-#define LM3697_CTRL_B_BRT_LSB	0x22
-#define LM3697_CTRL_B_BRT_MSB	0x23
+#include "fire-m19a-backlight.h"
 
 static struct lcm *fire_lcm;
-
-static void fire_bl_work(struct work_struct *work)
-{
-	struct lcm *ctx = container_of(work, struct lcm, bl_work);
-	unsigned int level;
-
-	mutex_lock(&ctx->bl_lock);
-	if (!ctx->ktd && !ctx->bl_probed) {
-		ctx->bl_probed = true;
-		fire_bl_find(ctx);
-	}
-	level = min(READ_ONCE(ctx->bl_level), 2047U);
-	/* 0 comes with display recovery and power down, handled above */
-	if (ctx->ktd && ctx->bl_is_lm3697 && !ctx->ktd_off && level) {
-		static bool dumped;
-		int r1, r2;
-
-		if (!dumped) {
-			u8 regs[0x15];
-			unsigned int i;
-
-			for (i = 0; i < sizeof(regs); i++)
-				regs[i] = i2c_smbus_read_byte_data(ctx->ktd, 0x10 + i);
-			pr_debug("fire-panel: lm3697 0x10..0x24: %*ph\n",
-			       (int)sizeof(regs), regs);
-			dumped = true;
-		}
-		r1 = i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_B_BRT_LSB,
-					       level & 0x7);
-		r2 = i2c_smbus_write_byte_data(ctx->ktd, LM3697_CTRL_B_BRT_MSB,
-					       level >> 3);
-		pr_debug("fire-panel: lm3697 brightness %u (%d %d)\n", level, r1, r2);
-	} else if (ctx->ktd && !ctx->bl_is_lm3697 && !ctx->ktd_off && level) {
-		int r1, r2;
-		r1 = i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_LSB, level & 0x7);
-		r2 = i2c_smbus_write_byte_data(ctx->ktd, KTD_REG_MSB, level >> 3);
-		pr_debug("fire-panel: ktd3136 brightness %u (%d %d)\n", level, r1, r2);
-	} else {
-		pr_debug("fire-panel: brightness %u not set (chip %d lm %d off %d)\n",
-		       level, !!ctx->ktd, ctx->bl_is_lm3697, ctx->ktd_off);
-	}
-	mutex_unlock(&ctx->bl_lock);
-}
 
 /*
  * Android (Lineage lights HAL) sets the brightness through
@@ -470,9 +365,11 @@ static int lcm_prepare(struct drm_panel *panel)
 	}
 
 	mutex_lock(&ctx->bl_lock);
-	fire_ktd_on(ctx);
+	ctx->bl_suspended = false;
+	ret = fire_ktd_on(ctx);
 	mutex_unlock(&ctx->bl_lock);
-	if (READ_ONCE(ctx->bl_level))
+	/* DSI is live. Retry failed restores without another panel reset. */
+	if (ret < 0 || READ_ONCE(ctx->bl_level))
 		schedule_work(&ctx->bl_work);
 
 	ctx->prepared = true;
