@@ -3063,6 +3063,24 @@ static int mtk_vcu_suspend_notifier(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
+static struct notifier_block vcu_pm_nb = {
+	.notifier_call = mtk_vcu_suspend_notifier,
+};
+
+/* The auxiliary IOMMU device must never own the shared decoder state. */
+static void vcu_unpublish(void *data)
+{
+	int i;
+
+	for (i = 0; i < MTK_VCU_NR_MAX; i++)
+		if (vcu_mtkdev[i] == data)
+			vcu_mtkdev[i] = NULL;
+	if (vcu_ptr == data) {
+		memset(&vcu_func, 0, sizeof(vcu_func));
+		vcu_ptr = NULL;
+	}
+}
+
 static int mtk_vcu_probe(struct platform_device *pdev)
 {
 	struct mtk_vcu *vcu;
@@ -3078,13 +3096,15 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	dev_dbg(&pdev->dev, "[VCU] initialization\n");
 
 	dev = &pdev->dev;
-	if (vcu_ptr == NULL) {
-		vcu = devm_kzalloc(dev, sizeof(*vcu), GFP_KERNEL);
-		if (vcu == NULL)
-			return -ENOMEM;
-		vcu_ptr = vcu;
-	} else
-		vcu = vcu_ptr;
+	if (vcu_ptr)
+		return -EBUSY;
+	vcu = devm_kzalloc(dev, sizeof(*vcu), GFP_KERNEL);
+	if (!vcu)
+		return -ENOMEM;
+	vcu_ptr = vcu;
+	ret = devm_add_action_or_reset(dev, vcu_unpublish, vcu);
+	if (ret)
+		return ret;
 
 	ret = of_property_read_u32(pdev->dev.of_node, "mediatek,vcp-support", &support);
 	if (ret == 0) {
@@ -3115,6 +3135,8 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 		dev_info(dev, "[VCU] failed to find mediatek,vcuid\n");
 		return ret;
 	}
+	if (vcuid >= MTK_VCU_NR_MAX)
+		return -EINVAL;
 	vcu_mtkdev[vcuid] = vcu;
 
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_MTK_IOMMU)
@@ -3231,10 +3253,14 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	if (ret < 0) {
 		dev_info(dev,
 			"[VCU] alloc_chrdev_region failed (%d)\n", ret);
-		goto err_alloc;
+		goto vcu_mutex_destroy;
 	}
 
 	vcu_mtkdev[vcuid]->vcu_cdev = cdev_alloc();
+	if (!vcu->vcu_cdev) {
+		ret = -ENOMEM;
+		goto err_alloc;
+	}
 	vcu_mtkdev[vcuid]->vcu_cdev->owner = THIS_MODULE;
 	vcu_mtkdev[vcuid]->vcu_cdev->ops = &vcu_fops;
 
@@ -3337,7 +3363,8 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 		} else {
 			dev_info(dev, "cannot find gce event id by name: %s, need check dts settings",
 				gce_event_name);
-			return -EINVAL;
+			ret = -EINVAL;
+			goto err_created;
 		}
 		i++;
 	}
@@ -3345,8 +3372,10 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	for (i = 0; i < (int)VCU_CODEC_MAX; i++) {
 		vcu->gce_cmds[i] = devm_kzalloc(dev,
 			sizeof(struct gce_cmds), GFP_KERNEL);
-		if (vcu->gce_cmds[i] == NULL)
-			goto err_device;
+		if (!vcu->gce_cmds[i]) {
+			ret = -ENOMEM;
+			goto err_created;
+		}
 	}
 	for (i = 0; i < (int)VCU_CODEC_MAX; i++)
 		mutex_init(&vcu->gce_cmds_mutex[i]);
@@ -3358,7 +3387,6 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 		vcu->curr_dst_vb[i] = NULL;
 	}
 	vcu->is_entering_suspend = 0;
-	pm_notifier(mtk_vcu_suspend_notifier, 0);
 
 	ret = vcu_alloc_d_ext_mem(vcu, VCU_SHMEM_SIZE);
 	if (ret != 0) {
@@ -3371,7 +3399,11 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	vcu_ptr->vpud_is_going_down = 0;
 	vcu_ptr->enable_vcu_dbg_log = 0;
 
-	vcu_func.vcu_get_plat_device = vcu_get_plat_device;
+	ret = register_pm_notifier(&vcu_pm_nb);
+	if (ret) {
+		vcu_free_d_ext_mem(vcu);
+		goto err_after_gce;
+	}
 	vcu_func.vcu_load_firmware = vcu_load_firmware;
 	vcu_func.vcu_compare_version = vcu_compare_version;
 	vcu_func.vcu_get_task = vcu_get_task;
@@ -3387,6 +3419,8 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	vcu_func.vcu_set_log = vcu_set_log;
 	vcu_func.vcu_get_gce_lock = vcu_get_gce_lock;
 	vcu_func.vcu_put_gce_lock = vcu_put_gce_lock;
+	/* Publish the readiness callback last. */
+	vcu_func.vcu_get_plat_device = vcu_get_plat_device;
 
 	dev_dbg(dev, "[VCU] initialization completed\n");
 	return 0;
@@ -3394,6 +3428,8 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 err_after_gce:
 	for (i = 0; i < (int)VCU_CODEC_MAX; i++)
 		mutex_destroy(&vcu->gce_cmds_mutex[i]);
+err_created:
+	device_destroy(vcu->vcu_class, vcu->vcu_devno);
 err_device:
 	class_destroy(vcu_mtkdev[vcuid]->vcu_class);
 err_add:
@@ -3413,7 +3449,6 @@ vcu_mutex_destroy:
 	mutex_destroy(&vcu->vcu_share);
 	mutex_destroy(&vpud_task_mutex);
 err_ipi_init:
-	devm_kfree(dev, vcu);
 
 	return ret;
 }
@@ -3434,10 +3469,11 @@ static void mtk_vcu_remove(struct platform_device *pdev)
 {
 	struct mtk_vcu *vcu = platform_get_drvdata(pdev);
 
+	unregister_pm_notifier(&vcu_pm_nb);
 	vcu_free_d_ext_mem(vcu);
 	if (vcu->is_open == true)
 		vcu->is_open = false;
-	devm_kfree(&pdev->dev, vcu);
+
 
 	device_destroy(vcu->vcu_class, vcu->vcu_devno);
 	class_destroy(vcu->vcu_class);
@@ -3472,21 +3508,17 @@ static int mtk_vcu_io_probe(struct platform_device *pdev)
 	dev_dbg(&pdev->dev, "[VCU][IO] initialization\n");
 
 	dev = &pdev->dev;
-	if (vcu_ptr == NULL) {
-		vcu = devm_kzalloc(dev, sizeof(*vcu), GFP_KERNEL);
-		if (vcu == NULL)
-			return -ENOMEM;
-		vcu_ptr = vcu;
-	} else
-		vcu = vcu_ptr;
-	vcu->dev_io_enc = &pdev->dev;
+	if (!vcu_func.vcu_get_plat_device)
+		return -EPROBE_DEFER;
+	vcu = vcu_ptr;
 
 	ret = of_property_read_u32(dev->of_node, "mediatek,vcuid", &vcuid);
 	if (ret != 0) {
 		dev_info(dev, "[VCU][IO] failed to find mediatek,vcuid\n");
 		return ret;
 	}
-	vcu_mtkdev[vcuid] = vcu;
+	if (vcuid >= MTK_VCU_NR_MAX || vcu_mtkdev[vcuid] != vcu)
+		return -EINVAL;
 
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_MTK_IOMMU)
 	vcu_mtkdev[vcuid]->io_domain_enc = iommu_get_domain_for_dev(dev);
@@ -3515,6 +3547,7 @@ static int mtk_vcu_io_probe(struct platform_device *pdev)
 	}
 #endif
 
+	vcu->dev_io_enc = dev;
 	dev_dbg(dev, "[VCU][IO] initialization completed\n");
 	return 0;
 }

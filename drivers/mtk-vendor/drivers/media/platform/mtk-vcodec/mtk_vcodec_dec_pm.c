@@ -74,6 +74,11 @@ void mtk_dec_init_ctx_pm(struct mtk_vcodec_ctx *ctx)
 	ctx->prev_inbuf_time = 0;
 }
 
+static void vdec_del_larb_link(void *data)
+{
+	device_link_del(data);
+}
+
 int mtk_vcodec_init_dec_pm(struct mtk_vcodec_dev *mtkdev)
 {
 	int ret = 0;
@@ -107,29 +112,26 @@ int mtk_vcodec_init_dec_pm(struct mtk_vcodec_dev *mtkdev)
 			mtk_v4l2_err("set vdecpll_ck  fail, ret:%d\n", ret);
 	}
 
-	// parse "mediatek,larbs"
-	node = of_parse_phandle(pdev->dev.of_node, "mediatek,larbs", 0);
-	if (!node)
-		mtk_v4l2_err("no mediatek,larb found");
 	for (larb_index = 0; larb_index < MTK_VDEC_MAX_LARB_COUNT; larb_index++) {
+		struct platform_device *larb;
+		struct device_link *link;
+
 		node = of_parse_phandle(pdev->dev.of_node, "mediatek,larbs", larb_index);
 		if (!node)
 			break;
-
-		pdev = of_find_device_by_node(node);
-		if (WARN_ON(!pdev)) {
-			of_node_put(node);
-			return -1;
-		}
-		pm->larbvdecs[larb_index] = &pdev->dev;
-		mtk_v4l2_debug(2, "larbvdecs[%d] = %p", larb_index, pm->larbvdecs[larb_index]);
-		pdev = mtkdev->plat_dev;
-
-		if (!device_link_add(&pdev->dev, pm->larbvdecs[larb_index],
-					DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS)) {
-			mtk_v4l2_err("%s larb(%d) device link fail\n", __func__, larb_index);
-			return -1;
-		}
+		larb = of_find_device_by_node(node);
+		of_node_put(node);
+		if (!larb)
+			return -EPROBE_DEFER;
+		link = device_link_add(&pdev->dev, &larb->dev,
+				       DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS);
+		put_device(&larb->dev);
+		if (!link)
+			return -EINVAL;
+		ret = devm_add_action_or_reset(&pdev->dev, vdec_del_larb_link, link);
+		if (ret)
+			return ret;
+		pm->larbvdecs[larb_index] = link->supplier;
 	}
 
 	memset(clks_data, 0x00, sizeof(struct mtk_vdec_clks_data));

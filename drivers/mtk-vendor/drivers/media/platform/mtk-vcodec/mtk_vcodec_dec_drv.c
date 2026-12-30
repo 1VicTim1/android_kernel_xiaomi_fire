@@ -410,6 +410,11 @@ static int mtk_vcodec_dec_suspend_notifier(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
+static void vdec_put_vcu(void *data)
+{
+	put_device(data);
+}
+
 static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 {
 	struct mtk_vcodec_dev *dev;
@@ -463,6 +468,9 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 	dev->vcu_plat_dev = VCU_FPTR(vcu_get_plat_device)(dev->plat_dev);
 	if (!dev->vcu_plat_dev)
 		return -EPROBE_DEFER;
+	ret = devm_add_action_or_reset(&pdev->dev, vdec_put_vcu, &dev->vcu_plat_dev->dev);
+	if (ret)
+		return ret;
 #endif
 
 	ret = of_property_read_string(pdev->dev.of_node, "mediatek,platform", &dev->platform);
