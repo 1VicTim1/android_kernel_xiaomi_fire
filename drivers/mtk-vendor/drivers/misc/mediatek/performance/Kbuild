@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0
+subdir-ccflags-y += -DCONFIG_MAX_NR_CPUS=CONFIG_NR_CPUS
+MTK_PM_BUILD_FOLDER := $(DEVICE_MODULES_PATH)/drivers/misc/mediatek/performance
+subdir-ccflags-y += -I$(DEVICE_MODULES_PATH)/include -I$(MTK_PM_BUILD_FOLDER)/perf_ioctl \
+    -I$(MTK_PM_BUILD_FOLDER)/powerhal_cpu_ctrl \
+    -I$(srctree)/kernel
+ccflags-y += -I$(MTK_PM_BUILD_FOLDER)/fpsgo_v3/base/include
+obj-y += perf_ioctl/perf_ioctl.o perf_ioctl/ioctl_powerhal.o powerhal_cpu_ctrl/ fpsgo_v3/

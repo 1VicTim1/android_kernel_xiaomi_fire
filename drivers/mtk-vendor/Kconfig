@@ -310,3 +310,14 @@ config FIRE_MTK_VDEC
 
 config VIDEO_MEDIATEK_VCU
 	def_bool FIRE_MTK_VDEC
+
+config MTK_FPSGO_V3
+	bool "MediaTek FPSGO V3 frame governor for Fire"
+	depends on FIRE_CPUFREQ && FIRE_MTK_VENDOR_GPU && DEVICE_MODULES_DRM_MEDIATEK
+	depends on UCLAMP_TASK && PERF_EVENTS && TRACEPOINTS && PROC_FS
+	help
+	  Use Fire's V3 perf_ioctl ABI with the MTK frame stabilizer,
+	  CPU frame booster and GED GPU timing callbacks.
+
+config MTK_PERFORMANCE_MODULE
+	def_bool MTK_FPSGO_V3
