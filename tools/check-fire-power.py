@@ -33,6 +33,8 @@ def select(node, active, elapsed=0):
     return values[min(live, default=nodes[node].get("DefaultIndex", len(values) - 1))]
 
 
+assert select("DoubleTapWake", ["DOUBLE_TAP_TO_WAKE"], 3600000) == "1"
+assert select("DoubleTapWake", []) == "0"
 assert actions["GAME"] == {"TAUclampMin": ("25", 0), "FireGame": ("1", 0)}
 assert select("FireGame", ["GAME"], 60000) == "1"
 assert select("FireGame", ["GAME_LOADING"]) == select("FireGame", []) == "0"

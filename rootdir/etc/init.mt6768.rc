@@ -638,6 +638,7 @@ on early-boot
     verity_update_state
 
 on boot
+    chown system system /sys/touchpanel/display_state
     # Lineage Health charging control
     chown system system /sys/class/power_supply/battery/input_suspend
     chmod 0664 /sys/class/power_supply/battery/input_suspend
