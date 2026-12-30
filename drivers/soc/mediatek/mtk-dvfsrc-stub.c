@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * MediaTek MT6768 DVFSRC placeholder
+ * MediaTek MT6768 DVFSRC firmware startup
  *
  * The vendor device tree points the MSDC hosts at the DVFSRC vcore
  * regulator via "dvfsrc-vcore-supply". mtk-sd never requests that
@@ -37,9 +37,29 @@
 #define DVFSRC_SW_REQ			0x4
 #define  DVFSRC_SW_REQ_MAX		0xe
 
-/* SPM firmware index: 1 is pcm_allinone_lp4_3600 (LPDDR4X 3600) */
-static int spmfw_idx = 1;
+#define MT6768_DFS_STEPS	3
+#define MT6768_SPM_AUTO		(-1)
+
+static int spmfw_idx = MT6768_SPM_AUTO;
 module_param(spmfw_idx, int, 0444);
+MODULE_PARM_DESC(spmfw_idx, "MT6768 SPM firmware index (-1: auto, 0..3: override)");
+
+/* Xiaomi 6.6 dvfsrc-opp-mt6768 and MTK_INTERNAL_SPM use the same
+ * firmware IDs. At 3200 MT/s the type is essential to distinguish them.
+ */
+static int mt6768_spm_profile(u32 type, u32 rate)
+{
+	if (type == 5 && rate == 3200)
+		return 0;
+	if (type == 6 && rate == 3600)
+		return 1;
+	if (type == 6 && rate == 3200)
+		return 2;
+	if (type == 3 && rate == 1866)
+		return 3;
+	return -EINVAL;
+}
+
 static bool start = true;
 module_param(start, bool, 0444);
 
@@ -632,9 +652,10 @@ static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 	struct arm_smccc_res res;
 	struct device_node *np;
 	void __iomem *base;
-	int cnt, i;
-	u32 steps[3];
-	bool lp4x;
+	int idx = spmfw_idx;
+	u32 type = 0, steps[MT6768_DFS_STEPS] = {};
+	unsigned int i;
+	bool lp4x, have_steps, fw_ok = true;
 
 	base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(base))
@@ -651,28 +672,47 @@ static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 	 * firmware init. The modem's DSP votes for these levels.
 	 */
 	np = of_find_compatible_node(NULL, NULL, "mediatek,common-dramc");
-	lp4x = np && spmfw_idx == 1 &&
-		!of_property_read_u32_array(np, "freq_step", steps, 3) &&
-		steps[0] == 3600 && steps[1] == 2400 && steps[2] == 1534;
-	cnt = np ? of_property_count_u32_elems(np, "freq_step") : -ENODEV;
-	for (i = 0; i < cnt && i < 8; i++) {
-		u32 freq;
-
-		if (of_property_read_u32_index(np, "freq_step", i, &freq))
-			break;
-		arm_smccc_smc(MTK_SIP_VCOREFS_CONTROL, VCOREFS_SMC_CMD_DRAM_FREQ,
-			      i, freq, 0, 0, 0, 0, &res);
-		dev_info(dev, "dram step %d: %u (%lx)\n", i, freq, res.a0);
-	}
-	if (cnt <= 0)
-		dev_info(dev, "no freq_step in the dramc node (%d)\n", cnt);
+	if (np)
+		of_property_read_u32(np, "dram_type", &type);
+	have_steps = np && !of_property_read_u32_array(np, "freq_step", steps,
+						     ARRAY_SIZE(steps));
 	of_node_put(np);
+	have_steps = have_steps && steps[0] <= INT_MAX && steps[0] >= steps[1] &&
+		     steps[1] >= steps[2] && steps[2] > 0;
+	lp4x = have_steps && steps[0] == 3600 && steps[1] == 2400 && steps[2] == 1534;
+	if (idx == MT6768_SPM_AUTO) {
+		idx = mt6768_spm_profile(type, steps[0]);
+		/* Older Fire bootloaders may only publish the known 3600 table. */
+		if (!type && lp4x)
+			idx = 1;
+	}
+	dev_info(dev, "DRAM type=%u steps=%u/%u/%u SPM=%d (%s)\n",
+		 type, steps[0], steps[1], steps[2], idx,
+		 spmfw_idx == MT6768_SPM_AUTO ? "auto" : "override");
+	if (idx < 0 || idx > 3 || (!have_steps && spmfw_idx == MT6768_SPM_AUTO)) {
+		dev_warn(dev, "unrecognized DRAM configuration, retaining bootloader settings\n");
+		return 0;
+	}
 
-	arm_smccc_smc(MTK_SIP_SPM_DVFSRC_INIT, 0, spmfw_idx, 0, 0, 0, 0, 0,
-		      &res);
-	dev_info(dev, "spmfw init %d: %lx\n", spmfw_idx, res.a0);
+	/* Never submit a partial table or extra LK entries to the firmware. */
+	if (have_steps) {
+		for (i = 0; i < ARRAY_SIZE(steps); i++) {
+			arm_smccc_smc(MTK_SIP_VCOREFS_CONTROL, VCOREFS_SMC_CMD_DRAM_FREQ,
+				      i, steps[i], 0, 0, 0, 0, &res);
+			dev_info(dev, "dram step %u: %u (%lx)\n", i, steps[i], res.a0);
+			if (res.a0)
+				fw_ok = false;
+		}
+	}
+
+	arm_smccc_smc(MTK_SIP_SPM_DVFSRC_INIT, 0, idx, 0, 0, 0, 0, 0, &res);
+	dev_info(dev, "spmfw init %d: %lx\n", idx, res.a0);
+	if (res.a0)
+		fw_ok = false;
 	arm_smccc_smc(MTK_SIP_VCOREFS_CONTROL, VCOREFS_SMC_CMD_INIT, 0, 0,
 		      0, 0, 0, 0, &res);
+	if (res.a0)
+		fw_ok = false;
 	dev_info(dev, "init: %lx\n", res.a0);
 	arm_smccc_smc(MTK_SIP_VCOREFS_CONTROL, VCOREFS_SMC_CMD_START, 0, 0,
 		      0, 0, 0, 0, &res);
@@ -690,7 +730,7 @@ static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 	mtk_dvfsrc_stub_dump(dev, base, "after");
 	if (base)
 		mt6768_register_vcore(dev, base);
-	if (base && lp4x && !res.a0) {
+	if (base && lp4x && idx == 1 && fw_ok && !res.a0) {
 		int ret = fire_dram_init(dev, base);
 
 		if (ret)
@@ -715,5 +755,5 @@ static struct platform_driver mtk_dvfsrc_stub_driver = {
 };
 module_platform_driver(mtk_dvfsrc_stub_driver);
 
-MODULE_DESCRIPTION("MediaTek MT6768 DVFSRC placeholder");
+MODULE_DESCRIPTION("MediaTek MT6768 DVFSRC firmware startup");
 MODULE_LICENSE("GPL");

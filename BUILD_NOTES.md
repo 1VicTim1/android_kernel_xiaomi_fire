@@ -543,3 +543,25 @@ logs, RTC and capacity if available. A bootloader screen may use its own
 estimate. No deep discharge is needed for testing. Measure elapsed time
 and actual supply current independently before drawing battery life
 conclusions from Android percentages.
+
+## MT6768 SPM profile selection
+
+Compared Xiaomi 6.6.58 dvfsrc-opp-mt6768.ko (SHA256
+04030c3c05603f4828d339586b93aaa07a373081de2774453f9a0e6acb967d2f),
+MTK_INTERNAL_SPM.ko and mtk_dramc.ko from gadgetn1k/redmi-fire-dump
+289bed2a2301f0fe413ff13080c7a5520aea628f. Firmware selection uses
+dram_type and freq_step[0] from the live mediatek,common-dramc node.
+The pairs (5,3200), (6,3600), (6,3200), (3,1866) select 0,1,2,3.
+Send only the first three rates in order before SPM init and DVFSRC
+init/start. Keep the existing spmfw_idx override, now defaulting to -1
+for auto. Type zero with the exact legacy 3600/2400/1534 table keeps
+index 1. Unrecognized or incomplete auto input retains bootloader state
+without SMC calls or software VCORE/devfreq registration. Check for that
+warning if modem startup or an MMC supplier fails. Optional DRAM scaling
+stays limited to the known profile and successful firmware calls.
+
+Run python3 scripts/fire-test-spm.py and build
+drivers/soc/mediatek/mtk-dvfsrc-stub.o using the ROM config. Host tests
+and arm64 compilation passed. Check DRAM type, steps, selected firmware,
+SMC results, HS2 and display resume on hardware. No voltage or VMODEM
+policy changes. The link to the modem timeout remains unconfirmed.
