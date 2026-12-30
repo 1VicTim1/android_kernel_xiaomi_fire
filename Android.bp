@@ -6,3 +6,17 @@
 
 soong_namespace {
 }
+
+install_symlink {
+    name: "fire_fingerprint_fpc_default",
+    vendor: true,
+    installed_location: "lib64/hw/fingerprint.fpc.default.so",
+    symlink_target: "/vendor/lib64/hw/fingerprint.fpc.so",
+}
+
+install_symlink {
+    name: "fire_fingerprint_goodix_default",
+    vendor: true,
+    installed_location: "lib64/hw/fingerprint.goodix.default.so",
+    symlink_target: "/vendor/lib64/hw/fingerprint.goodix.so",
+}
