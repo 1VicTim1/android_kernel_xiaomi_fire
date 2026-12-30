@@ -171,17 +171,16 @@ int fire_gauge_soc_load(void)
 	return v & 0x7f;
 }
 
-static void fire_rtc_latch(struct regmap *map)
+static int fire_rtc_latch(struct regmap *map)
 {
 	unsigned int v;
-	int i;
+	int ret;
 
-	regmap_write(map, RTC_WRTGR, 1);
-	for (i = 0; i < 100; i++) {
-		if (regmap_read(map, RTC_BBPU, &v) || !(v & RTC_BBPU_CBUSY))
-			break;
-		udelay(10);
-	}
+	ret = regmap_write(map, RTC_WRTGR, 1);
+	if (ret)
+		return ret;
+	return regmap_read_poll_timeout(map, RTC_BBPU, v,
+					!(v & RTC_BBPU_CBUSY), 10, 1000);
 }
 
 /*
@@ -224,24 +223,23 @@ static int __init fire_rtc_reboot_init(void)
 }
 late_initcall(fire_rtc_reboot_init);
 
-void fire_gauge_soc_save(int soc)
+int fire_gauge_soc_save(int soc)
 {
 	struct regmap *map = fire_gauge_regmap();
+	unsigned int rb, value = (RTC_FGSOC_VALID | clamp(soc, 0, 100)) << 8;
+	int ret;
 
 	if (!map)
-		return;
-	mutex_lock(&fire_gauge_lock);
-	if (regmap_update_bits(map, RTC_AL_MTH, 0xff00,
-			       (RTC_FGSOC_VALID | clamp(soc, 0, 100)) << 8))
-		goto out;
-	/* latch into the RTC domain */
-	fire_rtc_latch(map);
-	{
-		unsigned int rb = 0;
+		return -ENODEV;
 
-		regmap_read(map, RTC_AL_MTH, &rb);
-		pr_debug("fire-gauge: saved %d%%, RTC_AL_MTH now %#x\n", soc, rb);
-	}
-out:
+	mutex_lock(&fire_gauge_lock);
+	ret = regmap_update_bits(map, RTC_AL_MTH, 0xff00, value);
+	if (!ret)
+		ret = fire_rtc_latch(map);
+	if (!ret)
+		ret = regmap_read(map, RTC_AL_MTH, &rb);
+	if (!ret && (rb & 0xff00) != value)
+		ret = -EIO;
 	mutex_unlock(&fire_gauge_lock);
+	return ret;
 }

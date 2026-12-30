@@ -138,9 +138,11 @@ static void fire_battery_update(struct fire_battery *fb)
 {
 	struct fire_charger_state st;
 	bool charger = !fire_charger_get(&st);
-	int mv, ma, car;
+	int mv, ma, car, soc;
+	bool valid_vbat;
 
-	if (!fire_adc_mv(fb->adc, MT6358_AUXADC_BATADC, &mv))
+	valid_vbat = !fire_adc_mv(fb->adc, MT6358_AUXADC_BATADC, &mv) && mv > 0;
+	if (valid_vbat)
 		fb->vbat_mv = mv;
 	if (!fire_adc_mv(fb->adc, MT6358_AUXADC_VCDT, &mv))
 		fb->vcdt_mv = mv;
@@ -149,14 +151,20 @@ static void fire_battery_update(struct fire_battery *fb)
 	else
 		fb->temp_dc = 250;
 
-	if (fire_gauge_read(&ma, &car))
+	if (fire_gauge_read(&ma, &car)) {
+		if (fb->empty_cnt == 1)
+			fb->empty_cnt = 0;
+		return;
+	}
+	if (!valid_vbat && !fb->have_gauge)
 		return;
 	fb->ma = ma;
 	if (!fb->have_gauge) {
 		int ocv = fb->vbat_mv - ma * FIRE_BAT_R_MOHM / 1000;
 		int est = fire_ocv_percent(ocv);
 		int saved = fire_gauge_soc_load();
-		int soc = est;
+
+		soc = est;
 
 		/*
 		 * The voltage under the boot load is a rough guess; prefer
@@ -167,28 +175,40 @@ static void fire_battery_update(struct fire_battery *fb)
 			soc = saved;
 		fb->have_gauge = true;
 		fire_battery_anchor(fb, car, soc * FIRE_BAT_Q / 100);
-		fb->saved_soc = soc;
+		fb->saved_soc = saved;
 		pr_info("fire-battery: vbat %d mV, %d mA, ocv %d mV -> %d%%, rtc %d%%, using %d%%\n",
 			fb->vbat_mv, ma, ocv, est, saved, soc);
 		return;
 	}
 
-	fb->charge = clamp(fb->charge_ref + car - fb->car_ref, 0, FIRE_BAT_Q);
-	if (fb->charge == 0 || fb->charge == FIRE_BAT_Q ||
-	    (charger && st.online && st.chrg_stat == 3))
-		fire_battery_anchor(fb, car,
-				    charger && st.chrg_stat == 3 ? FIRE_BAT_Q :
-				    fb->charge);
+	/* Only fresh consecutive readings can confirm a low-voltage cutoff.
+	 * Keep a confirmed cutoff across an ADC failure until a valid sample.
+	 */
+	if (valid_vbat && fb->vbat_mv < FIRE_VBAT_EMPTY_MV && ma <= 0)
+		fb->empty_cnt = min(fb->empty_cnt + 1, 2);
+	else if (valid_vbat || ma > 0 || fb->empty_cnt == 1)
+		fb->empty_cnt = 0;
 
-	if (DIV_ROUND_CLOSEST(fb->charge * 100, FIRE_BAT_Q) != fb->saved_soc) {
-		fb->saved_soc = DIV_ROUND_CLOSEST(fb->charge * 100, FIRE_BAT_Q);
-		fire_gauge_soc_save(fb->saved_soc);
+	/* Match the counter and RTC to the level Android sees at shutdown.
+	 * Otherwise an unloaded reboot can resurrect the pre-cutoff level.
+	 */
+	if (fb->empty_cnt >= 2) {
+		fire_battery_anchor(fb, car, 0);
+	} else if (charger && st.online && st.chrg_stat == 3) {
+		fire_battery_anchor(fb, car, FIRE_BAT_Q);
+	} else {
+		fb->charge = clamp(fb->charge_ref + car - fb->car_ref, 0, FIRE_BAT_Q);
+		if (!fb->charge || fb->charge == FIRE_BAT_Q)
+			fire_battery_anchor(fb, car, fb->charge);
 	}
 
-	if (fb->vbat_mv < FIRE_VBAT_EMPTY_MV && fb->ma <= 0)
-		fb->empty_cnt++;
-	else
-		fb->empty_cnt = 0;
+	soc = DIV_ROUND_CLOSEST(fb->charge * 100, FIRE_BAT_Q);
+	if (soc != fb->saved_soc) {
+		if (!fire_gauge_soc_save(soc))
+			fb->saved_soc = soc;
+		else
+			pr_warn_ratelimited("fire-battery: RTC save failed at %d%%\n", soc);
+	}
 }
 
 static int fire_battery_capacity(struct fire_battery *fb)

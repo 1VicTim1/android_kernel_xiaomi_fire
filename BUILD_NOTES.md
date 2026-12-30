@@ -526,3 +526,20 @@ not a measurement. Inspect /sys/class/devfreq/mtk-dvfsrc-devfreq/device/dram_lev
 and screen_idle under the same device directory on a userdebug build.
 The in-tree MT8183 and MT8195 interconnect drivers do not target MT6768.
 Do not add another driver that writes the shared VCORE/DRAM register.
+
+## Battery cutoff and charger-mode restart
+
+Run python3 scripts/fire-test-battery.py with a host C compiler. Simulating
+6% stored, two low readings (3390 and 3380 mV) and a 3691 mV charger
+restart at +500 mA reproduced 0% at cutoff, 6% in RTC and 6% on restart.
+The updated driver reports 0%, saves 0% and presents the existing 1%
+minimum after restart. A failed RTC save retries on the next poll if
+the system remains up. A sudden PMIC cutoff can still prevent a save.
+The ADC and charger inputs are simulated. The battery, gauge and charger
+objects compiled for arm64. No cutoff or charging thresholds were changed.
+
+On the next naturally occurring charger boot compare fire-battery boot
+logs, RTC and capacity if available. A bootloader screen may use its own
+estimate. No deep discharge is needed for testing. Measure elapsed time
+and actual supply current independently before drawing battery life
+conclusions from Android percentages.
