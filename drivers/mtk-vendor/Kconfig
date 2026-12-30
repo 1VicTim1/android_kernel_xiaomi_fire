@@ -305,8 +305,9 @@ config FIRE_MTK_VDEC
 	depends on VIDEOBUF2_DMA_CONTIG && VIDEOBUF2_DMA_SG && DMABUF_HEAPS
 	depends on DEVICE_MODULES_MTK_IOMMU && MTK_CMDQ_MBOX_EXT
 	help
-	  For compile testing only. Secure CMDQ and SMI integration is
-	  incomplete. Leave off for bootable images.
+	  Enable VCU-backed decoding of unprotected streams on Fire.
+	  Protected sessions require a separate secure backend.
+	  This option needs matching userspace and hardware validation.
 
 config VIDEO_MEDIATEK_VCU
 	def_bool FIRE_MTK_VDEC
