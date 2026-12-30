@@ -240,5 +240,5 @@ SOONG_CONFIG_NAMESPACES += mediatek_gadget
 SOONG_CONFIG_mediatek_gadget += use_custom_usb_gadget_rc
 SOONG_CONFIG_mediatek_gadget_use_custom_usb_gadget_rc := true
 
-# HIDL interfaces exported by the MTK Power compatibility stub.
-DEVICE_MANIFEST_FILE += device/xiaomi/fire/configs/vintf/mtkpower-stub.xml
+# HIDL interfaces exported by the Fire MTKPower service.
+DEVICE_MANIFEST_FILE += device/xiaomi/fire/configs/vintf/mtkpower-fire.xml

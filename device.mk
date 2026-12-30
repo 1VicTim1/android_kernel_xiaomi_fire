@@ -153,7 +153,6 @@ PRODUCT_SOONG_NAMESPACES += \
     hardware/google/interfaces \
     hardware/lineage/interfaces/power-libperfmgr \
     hardware/mediatek/libaedv \
-    hardware/mediatek/libmtkperf_client \
     hardware/mediatek/wlan/wifi_hal
 
 # Boot animation
@@ -297,7 +296,7 @@ $(call soong_config_set_bool,libgui,support_mtk_fpsgo,true)
 PRODUCT_PACKAGES += \
     android.hardware.power-service.lineage-libperfmgr \
     fire_powerhint_g75 \
-    vendor.mediatek.hardware.mtkpower@1.2-service.stub \
+    vendor.mediatek.hardware.mtkpower@1.2-service.fire \
     libmtkperf_client_vendor \
     libmtkperf_client
 

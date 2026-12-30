@@ -1,0 +1,4 @@
+service vendor.fire-mtkpower /vendor/bin/hw/vendor.mediatek.hardware.mtkpower@1.2-service.fire
+    class hal
+    user system
+    group system readproc

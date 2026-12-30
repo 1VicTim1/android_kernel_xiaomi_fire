@@ -156,3 +156,4 @@
 
 # Audio effect factory
 /(vendor|system/vendor)/bin/hw/android\.hardware\.audio\.effect\.service-aidl\.fire u:object_r:hal_audio_default_exec:s0
+/(vendor|system/vendor)/bin/hw/vendor\.mediatek\.hardware\.mtkpower@1\.2-service\.fire u:object_r:mtk_hal_power_exec:s0

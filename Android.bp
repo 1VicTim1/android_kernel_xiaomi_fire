@@ -5,6 +5,10 @@
 //
 
 soong_namespace {
+    imports: [
+        "hardware/mediatek",
+        "vendor/xiaomi/fire",
+    ],
 }
 
 install_symlink {
@@ -34,4 +38,42 @@ prebuilt_etc {
     vendor: true,
     src: ":fire_powerhint_g75_json",
     filename: "powerhint-g75.json",
+}
+
+cc_binary {
+    name: "vendor.mediatek.hardware.mtkpower@1.2-service.fire",
+    defaults: ["hidl_defaults"],
+    header_libs: ["libhwbinder_headers"],
+    vendor: true,
+    compile_multilib: "64",
+    relative_install_path: "hw",
+    init_rc: ["power/mtkpower-fire.rc"],
+    srcs: [
+        "power/service.cpp",
+        "power/MtkPower.cpp",
+        "power/MtkPerf.cpp",
+    ],
+    shared_libs: [
+        "libbase",
+        "libbinder_ndk",
+        "libhidlbase",
+        "libpowerhal",
+        "libutils",
+        "android.hardware.power-V2-ndk",
+        "vendor.mediatek.hardware.mtkpower@1.0",
+        "vendor.mediatek.hardware.mtkpower@1.1",
+        "vendor.mediatek.hardware.mtkpower@1.2",
+    ],
+}
+
+cc_library_shared {
+    name: "libmtkperf_client",
+    srcs: ["power/Client.cpp"],
+    shared_libs: [
+        "libhidlbase",
+        "libutils",
+        "vendor.mediatek.hardware.mtkpower@1.0",
+        "vendor.mediatek.hardware.mtkpower@1.1",
+        "vendor.mediatek.hardware.mtkpower@1.2",
+    ],
 }

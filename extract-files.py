@@ -223,7 +223,7 @@ blob_fixups: blob_fixups_user_type = {
             b'\x00\x00\x80\x52\xc0\x03\x5f\xd6',
         ),
 
-    # Kept for MTK perf clients, the mtkpower service itself is not shipped
+    # Fire uses libpowerhal directly and leaves IPower to Lineage.
     (
         'vendor/lib/libpowerhal.so',
         'vendor/lib64/libpowerhal.so',

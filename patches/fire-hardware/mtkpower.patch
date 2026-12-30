@@ -1,0 +1,192 @@
+diff --git a/Android.bp b/Android.bp
+index 50d474e..a25b181 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -11,6 +11,44 @@ soong_namespace {
+     ],
+ }
+
++cc_prebuilt_library_shared {
++    name: "libpowerhal",
++    vendor: true,
++    compile_multilib: "64",
++    srcs: ["proprietary/vendor/lib64/libpowerhal.so"],
++    strip: { none: true },
++    shared_libs: [
++        "libcutils",
++        "libui",
++        "libutils",
++        "liblog",
++        "libexpat",
++        "libtinyxml2-hos2",
++        "libhidlbase",
++        "libhardware",
++        "vendor.mediatek.hardware.netdagent@1.0",
++        "vendor.mediatek.hardware.netdagent-V1-ndk",
++        "vendor.mediatek.hardware.bluetooth.audio@2.1",
++        "vendor.mediatek.hardware.bluetooth.audio@2.2",
++        "vendor.mediatek.hardware.mtkpower@1.0",
++        "vendor.mediatek.hardware.mtkpower@1.1",
++        "vendor.mediatek.hardware.mtkpower@1.2",
++        "libpower_timer",
++        "libged",
++        "libfmq",
++        "libbase",
++        "libbinder_ndk",
++        "libbinder",
++        "vendor.mediatek.framework.mtksf_ext-V2-ndk",
++        "android.hardware.bluetooth.audio-V4-ndk",
++        "libaedv",
++        "libc++",
++        "libc",
++        "libm",
++        "libdl",
++    ],
++}
++
+ cc_prebuilt_library_shared {
+     name: "av-audio-types-aidl-V1-ndk",
+     owner: "xiaomi",
+diff --git a/fire-vendor.mk b/fire-vendor.mk
+index bab23bd..e88b611 100644
+--- a/fire-vendor.mk
++++ b/fire-vendor.mk
+@@ -741,7 +741,6 @@ PRODUCT_COPY_FILES += \
+     vendor/xiaomi/fire/proprietary/vendor/etc/init/vendor.mediatek.hardware.mmagent-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.mediatek.hardware.mmagent-service.rc \
+     vendor/xiaomi/fire/proprietary/vendor/etc/init/vendor.mediatek.hardware.mms-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.mediatek.hardware.mms-service.rc \
+     vendor/xiaomi/fire/proprietary/vendor/etc/init/vendor.mediatek.hardware.mtkpower@1.0-init.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.mediatek.hardware.mtkpower@1.0-init.rc \
+-    vendor/xiaomi/fire/proprietary/vendor/etc/init/vendor.mediatek.hardware.mtkpower@1.0-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.mediatek.hardware.mtkpower@1.0-service.rc \
+     vendor/xiaomi/fire/proprietary/vendor/etc/init/vendor.mediatek.hardware.nvram-sevice.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.mediatek.hardware.nvram-sevice.rc \
+     vendor/xiaomi/fire/proprietary/vendor/etc/init/vendor.mediatek.hardware.pq_aidl-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.mediatek.hardware.pq_aidl-service.rc \
+     vendor/xiaomi/fire/proprietary/vendor/etc/init/vendor.xiaomi.hardware.micharge-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.xiaomi.hardware.micharge-service.rc \
+@@ -1566,7 +1565,6 @@ PRODUCT_PACKAGES += \
+     vendor.mediatek.hardware.gpuserv-service \
+     vendor.mediatek.hardware.mmagent-service \
+     vendor.mediatek.hardware.mms-service \
+-    vendor.mediatek.hardware.mtkpower-service.mediatek \
+     vendor.mediatek.hardware.mtkpower_applist-service.mediatek \
+     vendor.mediatek.hardware.nvram-service \
+     vendor.mediatek.hardware.pq_aidl-service \
+diff --git a/proprietary/vendor/etc/powercontable.xml b/proprietary/vendor/etc/powercontable.xml
+index a1a6ceb..bb4e3d0 100644
+--- a/proprietary/vendor/etc/powercontable.xml
++++ b/proprietary/vendor/etc/powercontable.xml
+@@ -70,13 +70,6 @@
+         <MinValue>0</MinValue>
+         <DefaultValue>0</DefaultValue>
+     </CMD>
+-    <CMD name="PERF_RES_SCHED_UCLAMP_MIN_FG" id="0x01408100">
+-        <Entry path="/dev/cpuctl/foreground/cpu.uclamp.min"></Entry>
+-        <Compare>more</Compare>
+-        <MaxValue>100</MaxValue>
+-        <MinValue>0</MinValue>
+-        <DefaultValue>0</DefaultValue>
+-    </CMD>
+     <CMD name="PERF_RES_SCHED_UCLAMP_MIN_BG" id="0x01408200">
+         <Entry path="/dev/cpuctl/background/cpu.uclamp.min"></Entry>
+         <Compare>more</Compare>
+@@ -84,13 +77,6 @@
+         <MinValue>0</MinValue>
+         <DefaultValue>0</DefaultValue>
+     </CMD>
+-    <CMD name="PERF_RES_SCHED_UCLAMP_MIN_TA" id="0x01408300">
+-        <Entry path="/dev/cpuctl/top-app/cpu.uclamp.min"></Entry>
+-        <Compare>more</Compare>
+-        <MaxValue>100</MaxValue>
+-        <MinValue>0</MinValue>
+-        <DefaultValue>0</DefaultValue>
+-    </CMD>
+     <CMD name="PERF_RES_SCHED_UCLAMP_MIN_RT" id="0x01408400">
+         <Entry path="/dev/cpuctl/rt/cpu.uclamp.min"></Entry>
+         <Compare>more</Compare>
+@@ -196,13 +182,6 @@
+         <MinValue>0</MinValue>
+         <DefaultValue>0</DefaultValue>
+     </CMD>
+-    <CMD name="PERF_RES_GPU_GED_MARGIN_MODE" id="0x00c0c100">
+-        <Entry path="/sys/kernel/ged/hal/dvfs_margin_value"></Entry>
+-        <Compare>more</Compare>
+-        <MaxValue>6553599</MaxValue>
+-        <MinValue>1</MinValue>
+-        <DefaultValue>130</DefaultValue>
+-    </CMD>
+     <CMD name="PERF_RES_FPS_FPSGO_MARGIN_MODE" id="0x02034000">
+         <Entry path="/sys/kernel/fpsgo/fstb/margin_mode"></Entry>
+         <Compare>more</Compare>
+diff --git a/proprietary/vendor/etc/powerscntbl.xml b/proprietary/vendor/etc/powerscntbl.xml
+index 772b27d..1389dea 100644
+--- a/proprietary/vendor/etc/powerscntbl.xml
++++ b/proprietary/vendor/etc/powerscntbl.xml
+@@ -4,7 +4,6 @@
+         <data cmd="PERF_RES_CPUFREQ_MIN_CLUSTER_0" param1="3000000"></data>
+         <data cmd="PERF_RES_CPUFREQ_MIN_CLUSTER_1" param1="3000000"></data>
+         <data cmd="PERF_RES_DRAM_OPP_MIN" param1="0"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_TA" param1="100"></data>
+         <data cmd="PERF_RES_POWER_HINT_EXT_HINT" param1="30"></data>
+         <data cmd="PERF_RES_POWER_HINT_EXT_HINT_HOLD_TIME" param1="5000"></data>
+     </scenario>
+@@ -12,32 +11,27 @@
+         <data cmd="PERF_RES_CPUFREQ_MIN_CLUSTER_0" param1="3000000"></data>
+         <data cmd="PERF_RES_CPUFREQ_MIN_CLUSTER_1" param1="3000000"></data>
+         <data cmd="PERF_RES_DRAM_OPP_MIN" param1="0"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_TA" param1="100"></data>
+         <data cmd="PERF_RES_POWER_HINT_HOLD_TIME" param1="500"></data>
+     </scenario>
+     <scenario powerhint="LAUNCH">
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_0" param1="3000000"></data>
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_1" param1="3000000"></data>
+         <data cmd="PERF_RES_DRAM_OPP_MIN" param1="0"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_TA" param1="100"></data>
+         <data cmd="PERF_RES_KSWAPD_AFFINITY" param1="16129"/>
+     </scenario>
+     <scenario powerhint="MTKPOWER_HINT_EXT_LAUNCH">
+         <data cmd="PERF_RES_FPS_FBT_BHR" param1="100"></data>
+         <data cmd="PERF_RES_DRAM_OPP_MIN" param1="1"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_TA" param1="40"></data>
+     </scenario>
+     <scenario powerhint="MTKPOWER_HINT_WHITELIST_LAUNCH">
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_0" param1="3000000"></data>
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_1" param1="3000000"></data>
+         <data cmd="PERF_RES_DRAM_OPP_MIN" param1="0"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_TA" param1="100"></data>
+     </scenario>
+     <scenario powerhint="MTKPOWER_HINT_PROCESS_CREATE">
+         <data cmd="PERF_RES_CPUFREQ_MIN_CLUSTER_0" param1="3000000"></data>
+         <data cmd="PERF_RES_CPUFREQ_MIN_CLUSTER_1" param1="3000000"></data>
+         <data cmd="PERF_RES_DRAM_OPP_MIN" param1="0"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_TA" param1="100"></data>
+         <data cmd="PERF_RES_FPS_FBT_BHR" param1="100"></data>
+         <data cmd="PERF_RES_POWER_HINT_HOLD_TIME" param1="6000"></data>
+         <data cmd="PERF_RES_POWER_HINT_EXT_HINT" param1="30"></data>
+@@ -48,7 +42,6 @@
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_0" param1="3000000"></data>
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_1" param1="3000000"></data>
+         <data cmd="PERF_RES_DRAM_OPP_MIN" param1="0"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_TA" param1="100"></data>
+     </scenario>
+     <scenario powerhint="MTKPOWER_HINT_PMS_INSTALL">
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_0" param1="3000000"></data>
+@@ -65,8 +58,6 @@
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_1" param1="3000000"></data>
+         <data cmd="PERF_RES_CPUFREQ_CCI_FREQ" param1="1"></data>
+         <data cmd="PERF_RES_DRAM_OPP_MIN" param1="0"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_TA" param1="100"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_FG" param1="47"></data>
+     </scenario>
+     <scenario powerhint="MTKPOWER_HINT_GAME_MODE">
+         <data cmd="PERF_RES_FPS_FPSGO_CONTROL_BY_PID" param1="1"></data>
+@@ -136,14 +127,12 @@
+     <scenario powerhint="MTKPOWER_HINT_UX_MOVE_SCROLLING">
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_1" param1="600000"></data>
+         <data cmd="PERF_RES_CPUFREQ_MAX_CLUSTER_1" param1="2400000"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_TA" param1="25"></data>
+     </scenario>
+     <scenario powerhint="MTKPOWER_HINT_UX_SCROLLING">
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_0" param1="1075000"></data>
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_1" param1="1162000"></data>
+         <data cmd="PERF_RES_CPUFREQ_MAX_CLUSTER_0" param1="3000000"></data>
+         <data cmd="PERF_RES_CPUFREQ_MAX_CLUSTER_1" param1="3000000"></data>
+-        <data cmd="PERF_RES_SCHED_UCLAMP_MIN_TA" param1="60"></data>
+     </scenario>
+     <scenario powerhint="MTKPOWER_HINT_UX_SCROLLING_COMMON">
+         <data cmd="PERF_RES_CPUFREQ_MIN_HL_CLUSTER_0" param1="1500000"></data>
