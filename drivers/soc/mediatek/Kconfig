@@ -27,12 +27,14 @@ config MTK_DEVAPC
 	  countermeasures.
 
 config MTK_DVFSRC_STUB
-	tristate "MediaTek MT6768 DVFSRC placeholder"
+	tristate "MediaTek MT6768 DVFSRC firmware startup and display-aware DRAM"
 	depends on ARCH_MEDIATEK || COMPILE_TEST
 	help
-	  Bind a no-op driver to the MT6768 DVFSRC node so that consumers
-	  referencing it through "dvfsrc-vcore-supply" (such as the MSDC
-	  hosts in the vendor device tree) are not held back by fw_devlink.
+	  Bind the DVFSRC supplier required by MSDC, start the controller
+	  through firmware and register the VCORE regulator. On supported
+	  LPDDR4X boards with Fire DRM and powersave devfreq built in, allow
+	  lower DRAM requests during display blank. This driver does not
+	  register a bandwidth provider for the interconnect framework.
 
 config MTK_RPMB_SOTER
 	tristate "MediaTek eMMC RPMB interface for the Microtrust TEE"

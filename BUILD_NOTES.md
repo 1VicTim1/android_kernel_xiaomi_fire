@@ -517,3 +517,12 @@ from frame processing. The existing Lineage DRAM floor is independent.
 Recompiled fbt_cpu_platform.o with Android clang r536225, ARCH=arm64
 LLVM=1 and the ROM config. The two existing audio Kconfig warnings
 remain. This was an object build. Full ROM and hardware tests are pending.
+
+The STUB suffix is historical. The Fire driver starts firmware and
+holds the top DRAM request while the display is active to prevent
+underruns. Devfreq registration depends on successful firmware startup
+and the bootloader-provided 3600/2400/1534 table. min_freq is a floor,
+not a measurement. Inspect /sys/class/devfreq/mtk-dvfsrc-devfreq/device/dram_level
+and screen_idle under the same device directory on a userdebug build.
+The in-tree MT8183 and MT8195 interconnect drivers do not target MT6768.
+Do not add another driver that writes the shared VCORE/DRAM register.
