@@ -80,3 +80,18 @@ temporarily override these values. Verify release after all votes expire.
 Missing dump entries or inaccessible nodes require investigation. Compare
 FrameTimeline, thermal status and battery drain over identical 10-minute
 runs. The profile simulation cannot measure frame times or verify writes.
+
+## Fire USB DMA follow-up
+
+The prebuilt Android DT table contains one FDT at offset 64. Replaced
+only swiotlb=noforce in /chosen/bootargs with equal-length whitespace.
+Decompiling both embedded FDTs confirmed the rest of the tree is identical.
+The ROM config has ZONE_DMA32, SWIOTLB and SWIOTLB_DYNAMIC enabled. Let
+arm64 allocate bounce memory when RAM extends beyond the DMA limit.
+This has a RAM cost shared across devices. The MUSB mask remains 32 bits.
+
+Rebuild boot with this DTB. Check the live command line for a bootloader
+override and kernel logs for software IO TLB allocation and MUSB DMA
+overflow. Repeat large ADB transfers and compare hashes. Test fastbootd
+stage separately without flashing. The previous successful stage test did
+not test writes or identify the recovery kernel.
