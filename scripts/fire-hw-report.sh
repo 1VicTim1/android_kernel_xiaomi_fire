@@ -6,7 +6,7 @@ adb shell sh <<'ANDROID'
 echo "Kernel $(uname -r)"
 echo "Boot complete: $(getprop sys.boot_completed)"
 echo 'Display and suspend history (pstore may belong to an older kernel)'
-wake='ramoops|pstore: Registered|fire-panel|fire-pm:|PM: (suspend|resume|failed)|dpm_run_callback|musb.*(timeout|fail|error)|mtk_dsi.*(timeout|fail|error)'
+wake='dvfsrc|spmfw init|DRAM type=|dram step|ramoops|pstore: Registered|fire-panel|fire-pm:|PM: (suspend|resume|failed)|dpm_run_callback|musb.*(timeout|fail|error)|mtk_dsi.*(timeout|fail|error)'
 for path in /proc/device-tree/reserved-memory/*/compatible; do
     if [ -r "$path" ] && grep -aq ramoops "$path"; then echo "ramoops DT: $path"; fi
 done
@@ -82,6 +82,23 @@ echo 'Audio and NFC'
 cat /proc/asound/cards /proc/asound/pcm
 ls -l /dev/nq-nci
 dumpsys nfc | grep -iE 'mState=|mIsNfcEnabled|mIsHalBound' | head -10
+echo 'Live DRAM controller properties (big-endian cells)'
+for prop in dram_type freq_step; do
+    path=/proc/device-tree/dramc@1022a000/$prop
+    if [ ! -r "$path" ]; then
+        echo "$prop unavailable"
+        continue
+    fi
+    printf '%s:' "$prop"
+    od -An -v -tu1 "$path" | while read -r bytes; do
+        set -- $bytes
+        while [ "$#" -ge 4 ]; do
+            printf ' %d' "$((($1 << 24) | ($2 << 16) | ($3 << 8) | $4))"
+            shift 4
+        done
+    done
+    echo
+done
 echo 'MD1 boot and hardware events'
 for prop in vendor.mtk.md1.status vendor.ril.mtk gsm.version.baseband; do
     echo "$prop=$(getprop "$prop")"
