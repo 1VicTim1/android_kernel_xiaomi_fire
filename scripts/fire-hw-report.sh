@@ -6,7 +6,13 @@ adb shell sh <<'ANDROID'
 echo "Kernel $(uname -r)"
 echo "Boot complete: $(getprop sys.boot_completed)"
 if [ -r /proc/config.gz ]; then
-    zcat /proc/config.gz | grep -E '^CONFIG_(HW_RANDOM_FIRE_SEC|FIRE_CHARGER|FIRE_TOUCHSCREEN_FT8720|MTK_FINGERPRINT_SUPPORT|GOODIX_FINGERPRINT|FPC_FINGERPRINT|FIRE_MTK_SOUND|SND_SOC_MT6358|NXP_NFC_PN8XT|FIRE_MTK_CCCI|MTK_NET_CCMNI|FIRE_MTK_CONN|CFG80211)='
+    zcat /proc/config.gz | grep -E '^CONFIG_(HW_RANDOM_FIRE_SEC|FIRE_CHARGER|FIRE_TOUCHSCREEN_FT8720|MTK_FINGERPRINT_SUPPORT|GOODIX_FINGERPRINT|FPC_FINGERPRINT|FIRE_MTK_SOUND|SND_SOC_MT6358|NXP_NFC_PN8XT|FIRE_MTK_CCCI|MTK_NET_CCMNI|FIRE_MTK_CONN|CFG80211|USB_INVENTRA_DMA|MUSB_PIO_ONLY|SWIOTLB|FIRE_MTK_VDEC|VIDEO_MEDIATEK_VCU|MTK_FPSGO_V3)='
+fi
+echo 'Boot slot, hint configuration and DMA options'
+getprop ro.boot.slot_suffix
+sha256sum /vendor/etc/powerhint.json
+if [ -r /proc/cmdline ]; then
+    tr ' ' '\n' </proc/cmdline | grep '^swiotlb=' || echo 'No explicit swiotlb option'
 fi
 echo 'Boot, firmware RNG and power'
 for path in /sys/class/misc/hw_random/rng_current /sys/class/misc/hw_random/rng_quality \
@@ -45,7 +51,7 @@ getprop vendor.mtk.md1.status
 service check android.hardware.radio.data.IRadioData/slot1
 service check phone
 # The brief warning log below omits informational boot diagnostics.
-pattern='ccci.*(HS1|HS2|MD1 boot|md_state change|md-vmodem)|fire_vibrator|leds/vibrator|leds vibrator|pn8xt_nfc_pwr|nfc_dev_ioctl|NfccReset'
+pattern='software IO TLB|swiotlb|musb.*DMA addr|ccci.*(HS1|HS2|MD1 boot|md_state change|md-vmodem)|fire_vibrator|leds/vibrator|leds vibrator|pn8xt_nfc_pwr|nfc_dev_ioctl|NfccReset'
 if ! dmesg 2>/dev/null | grep -iE "$pattern"; then
     logcat -b kernel -d -v brief | grep -iE "$pattern" || echo 'Kernel events unavailable'
 fi

@@ -376,3 +376,20 @@ V4L2 names and Power HAL dumps alongside YouTube codec, buffer health and
 dropped frame counts. Verify AVC and VP9 separately from software AV1.
 Check seek, suspend/resume and screen rotation. Run the device tree's
 tools/check-fire-game.sh for mode transitions and return to idle.
+
+## Fire HS2 follow-up after build 37
+
+The earlier slot B logs show HS1 success and no pending Q0, Q1 or Q4
+RX entries in two samples. Reproduce on a matched boot and vendor pair.
+The AP now builds the feature response in RAM, writes it through the
+CCIF word accessors and checks header and payload before notification.
+A mismatch aborts the send. Check for HS1 SRAM mismatch or header mismatch.
+
+After boot run bash scripts/fire-hw-report.sh from an ADB host. Capture
+kernel messages early if Android restricts access. Compare VMODEM status
+with programmed_uV at HS1 and during waits of 100/250/500/1000/5000 ms.
+A negative programmed value means the selector was unavailable. No new
+voltage writes or timeout extensions. Check READY, baseband, SIM and data
+registration before concluding that HS2 recovered. The four changed
+CCCI objects compiled and linked relocatably with the paired ROM config.
+Full boot and modem operation still require a handset test.
