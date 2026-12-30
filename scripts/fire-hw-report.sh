@@ -10,13 +10,26 @@ if [ -r /proc/config.gz ]; then
 fi
 echo 'Boot slot, hint configuration and DMA options'
 getprop ro.boot.slot_suffix
-sha256sum /vendor/etc/powerhint.json
+echo "Power HAL config property: $(getprop vendor.powerhal.config)"
+for path in /vendor/etc/powerhint.json /vendor/etc/powerhint-g75.json; do
+    if [ -r "$path" ]; then sha256sum "$path"; fi
+done
+echo "VCU service: $(getprop init.svc.v3avpud)"
+for path in /sys/devices/system/cpu/cpufreq/policy*/cpuinfo_max_freq; do
+    if [ -r "$path" ]; then echo "$path=$(cat "$path")"; fi
+done
+for prop in r-fg-value car-tune-value; do
+    path=/proc/device-tree/pwrap@1000d000/mt6358-pmic/mtk_gauge/$prop
+    if [ -r "$path" ]; then echo "$prop (big endian hex)=$(od -An -tx1 "$path")"; fi
+done
 if [ -r /proc/cmdline ]; then
     tr ' ' '\n' </proc/cmdline | grep '^swiotlb=' || echo 'No explicit swiotlb option'
 fi
 echo 'Boot, firmware RNG and power'
 for path in /sys/class/misc/hw_random/rng_current /sys/class/misc/hw_random/rng_quality \
-            /sys/class/power_supply/usb/online /sys/class/power_supply/battery/status \
+            /sys/class/power_supply/usb/online /sys/class/power_supply/usb/usb_type \
+            /sys/class/power_supply/battery/current_now /sys/class/power_supply/battery/charge_counter \
+            /sys/class/power_supply/battery/voltage_now /sys/class/power_supply/battery/status \
             /sys/class/typec/port0/port_type /sys/class/typec/port0/orientation; do
     if [ -r "$path" ]; then echo "$path=$(cat "$path")"; fi
 done
@@ -51,7 +64,7 @@ getprop vendor.mtk.md1.status
 service check android.hardware.radio.data.IRadioData/slot1
 service check phone
 # The brief warning log below omits informational boot diagnostics.
-pattern='software IO TLB|swiotlb|musb.*DMA addr|ccci.*(HS1|HS2|MD1 boot|md_state change|md-vmodem)|fire_vibrator|leds/vibrator|leds vibrator|pn8xt_nfc_pwr|nfc_dev_ioctl|NfccReset'
+pattern='fire-gauge: R_FG|software IO TLB|swiotlb|musb.*DMA addr|ccci.*(HS1|HS2|MD1 boot|md_state change|md-vmodem)|fire_vibrator|leds/vibrator|leds vibrator|pn8xt_nfc_pwr|nfc_dev_ioctl|NfccReset'
 if ! dmesg 2>/dev/null | grep -iE "$pattern"; then
     logcat -b kernel -d -v brief | grep -iE "$pattern" || echo 'Kernel events unavailable'
 fi
