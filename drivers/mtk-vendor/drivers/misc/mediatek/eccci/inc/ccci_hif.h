@@ -36,6 +36,7 @@ enum ccci_hif_debug_flg {
 
 #define MD1_NORMAL_HIF		CCIF_HIF_ID
 
+void ccif_check_hs2(unsigned int elapsed_ms);
 int ccci_hif_init(unsigned int hif_flag);
 int ccci_hif_late_init(unsigned int hif_flag);
 int ccci_hif_send_skb(unsigned char hif_id, int tx_qno, struct sk_buff *skb,

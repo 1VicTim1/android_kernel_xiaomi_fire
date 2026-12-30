@@ -847,6 +847,49 @@ static irqreturn_t md_ccif_isr0(int irq, void *data)
 }
 
 /* RX queue work */
+void ccif_check_hs2(unsigned int elapsed_ms)
+{
+	/* MT6768 normal queues: control, RPC and filesystem. */
+	static const u8 boot_queues[] = { 0, 1, 4 };
+	struct md_ccif_ctrl *ctrl = ccci_ccif_ctrl;
+	unsigned long *cnt;
+	int i;
+
+	if (!ctrl || ctrl->plat_val.md_gen != 6293 ||
+	    ctrl->ccif_state != HIFCCIF_STATE_PWRON ||
+	    ccci_fsm_get_md_state() != BOOT_WAITING_FOR_HS2)
+		return;
+
+	cnt = ctrl->traffic_info.logic_ch_pkt_cnt;
+	CCCI_NORMAL_LOG(0, TAG,
+		"HS2 wait %ums busy=%x rch=%x RX/TX ctl=%lu/%lu rpc=%lu/%lu fs=%lu/%lu\n",
+		elapsed_ms, ccif_read32(ctrl->ccif_ap_base, APCCIF_BUSY),
+		ccif_read32(ctrl->ccif_ap_base, APCCIF_RCHNUM),
+		READ_ONCE(cnt[CCCI_CONTROL_RX]), READ_ONCE(cnt[CCCI_CONTROL_TX]),
+		READ_ONCE(cnt[CCCI_RPC_RX]), READ_ONCE(cnt[CCCI_RPC_TX]),
+		READ_ONCE(cnt[CCCI_FS_RX]), READ_ONCE(cnt[CCCI_FS_TX]));
+
+	for (i = 0; i < ARRAY_SIZE(boot_queues); i++) {
+		struct md_ccif_queue *q = &ctrl->rxq[boot_queues[i]];
+		struct ccci_ringbuf *rb = READ_ONCE(q->ringbuf);
+		u32 rd, wr;
+
+		if (!rb || rb != q->ringbuf_bak[RB_NORMAL])
+			continue;
+		rd = READ_ONCE(rb->rx_control.read);
+		wr = READ_ONCE(rb->rx_control.write);
+		CCCI_NORMAL_LOG(0, TAG, "HS2 q%u RX=%u/%u TX=%u/%u irq=%llu\n",
+				q->index, rd, wr, READ_ONCE(rb->tx_control.read),
+				READ_ONCE(rb->tx_control.write),
+				READ_ONCE(ctrl->isr_cnt[boot_queues[i]]));
+		/* A missed doorbell can leave a packet queued indefinitely.
+		 * Only the normal worker validates and consumes ring entries.
+		 */
+		if (rd != wr && q->worker && queue_work(q->worker, &q->qwork))
+			CCCI_NORMAL_LOG(0, TAG, "HS2 requeued q%u\n", q->index);
+	}
+}
+
 static int md_ccif_op_give_more(unsigned char hif_id, unsigned char qno)
 {
 	struct md_ccif_ctrl *ccif_ctrl = ccci_ccif_ctrl;

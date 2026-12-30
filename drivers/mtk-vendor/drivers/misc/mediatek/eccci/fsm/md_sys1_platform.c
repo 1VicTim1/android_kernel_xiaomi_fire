@@ -1722,6 +1722,21 @@ static int md_cd_vcore_config_old (unsigned int hold_req)
 	return ret;
 }
 
+void md1_log_boot_voltage(const char *stage)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(md_reg_table); i++) {
+		struct regulator *reg = md_reg_table[i].reg_ref;
+
+		if (IS_ERR_OR_NULL(reg) || strcmp(md_reg_table[i].reg_name, "md-vmodem"))
+			continue;
+		CCCI_NORMAL_LOG(0, TAG, "MD1 boot %s VMODEM=%d uV enabled=%d\n",
+				stage, regulator_get_voltage(reg), regulator_is_enabled(reg));
+		break;
+	}
+}
+
 /*
  * fire: during MD1 boot something drops the VMODEM buck to VOSEL 0 (off)
  * after md1_pmic_setting_on(), and the modem then runs but never finds a

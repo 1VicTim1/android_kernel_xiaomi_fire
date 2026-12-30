@@ -1451,6 +1451,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	struct ccci_fsm_command *cmd)
 {
 	int ret;
+	unsigned int hs2_wait_ms = 0;
 	int count = 0, user_exit = 0, hs1_got = 0, hs2_got = 0;
 	struct ccci_fsm_event *event = NULL;
 	struct ccci_fsm_event  *next = NULL;
@@ -1538,6 +1539,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 				if (ret)
 					goto fail;
 				ccci_md_dump_info(DUMP_MD_BOOTUP_STATUS, NULL, 0);
+				md1_log_boot_voltage("HS1");
 				/* this API would alloc skb */
 				ret = ccci_md_send_runtime_data();
 				CCCI_NORMAL_LOG(0, FSM, "send runtime data %d\n", ret);
@@ -1560,6 +1562,14 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		}
 		if (hs2_got)
 			goto success;
+		if (hs1_got) {
+			/* Keep this bounded even while filesystem traffic resets count. */
+			hs2_wait_ms += EVENT_POLL_INTEVAL;
+			if (hs2_wait_ms == 1000 || hs2_wait_ms == 5000) {
+				md1_log_boot_voltage("waiting for HS2");
+				ccif_check_hs2(hs2_wait_ms);
+			}
+		}
 		/* defeatured for now, just enlarge BOOT_TIMEOUT */
 		if (atomic_read(&ctl->fs_ongoing))
 			count = 0;
