@@ -3,6 +3,7 @@
  * Copyright (c) 2019 MediaTek Inc.
  */
 
+#include <linux/soc/mediatek/fire-dram.h>
 #include <linux/slab.h>
 #include <linux/device.h>
 #include <linux/seq_file.h>
@@ -176,6 +177,9 @@ int fpsgo_com2other_notify_fpsgo_is_boosting(int boost)
 {
 	int i, ret = 1;
 
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+	fire_dram_fpsgo(boost);
+#endif
 	for (i = 0; i < MAX_FPSGO_CB_NUM; i++) {
 		if (notify_fpsgo_boost_cb_list[i]) {
 			notify_fpsgo_boost_cb_list[i](boost);

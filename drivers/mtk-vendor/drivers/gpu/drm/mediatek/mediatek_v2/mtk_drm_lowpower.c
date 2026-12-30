@@ -3,6 +3,7 @@
 * Copyright (c) 2021 MediaTek Inc.
 */
 
+#include <linux/soc/mediatek/fire-dram.h>
 #include <linux/fs.h>
 #include <linux/kthread.h>
 #include <linux/wait.h>
@@ -961,7 +962,14 @@ static void mtk_drm_vdo_mode_enter_idle(struct drm_crtc *crtc)
 		mtk_drm_vidle_control(crtc, true);
 	}
 
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+	if (!cmdq_pkt_flush(handle) && comp && !drm_crtc_index(crtc) &&
+	    atomic_read(&state->plane_enabled_num) == 1 &&
+	    drm_mode_vrefresh(&crtc->state->adjusted_mode) == 60)
+		fire_dram_panel_idle(true);
+#else
 	cmdq_pkt_flush(handle);
+#endif
 	cmdq_pkt_destroy(handle);
 }
 
@@ -1389,6 +1397,10 @@ void mtk_drm_idlemgr_kick(const char *source, struct drm_crtc *crtc,
 			atomic_set(&mtk_crtc->esd_ctx->target_time, 0);
 		if (mtk_crtc->enabled && need_lock)
 			mtk_vidle_user_power_keep(DISP_VIDLE_USER_HSIDLE);
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+		if (!drm_crtc_index(crtc))
+			fire_dram_panel_idle(false);
+#endif
 		mtk_drm_idlemgr_leave_idle_nolock(crtc);
 		if (mtk_crtc->enabled && need_lock)
 			mtk_vidle_user_power_release(DISP_VIDLE_USER_HSIDLE);

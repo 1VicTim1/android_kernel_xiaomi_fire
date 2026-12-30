@@ -15,6 +15,7 @@
  * vcore/DRAM levels through it and waits for the acks while booting.
  */
 
+#include <linux/soc/mediatek/fire-dram.h>
 #include <linux/arm-smccc.h>
 #include <linux/io.h>
 #include <linux/mod_devicetable.h>
@@ -203,6 +204,11 @@ struct fire_dram {
 	bool off;
 	bool enabled;
 	bool deep_idle;
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+	bool adaptive, quiet, panel_idle;
+	unsigned long deadline;
+	struct delayed_work settle;
+#endif
 };
 
 /* MT6768 LP4X: one-hot level bits 15,14,13,11,9 select DDR OPP0. */
@@ -227,6 +233,129 @@ static bool fire_dram_ready(u32 level, u32 gear)
 	return true;
 }
 
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+/* One MT6768 DVFSRC. Lock order: owner, devfreq, shared request register.
+ * A late IRQ never retains a pointer to a removable platform device.
+ */
+static DEFINE_MUTEX(fire_owner_lock);
+static struct fire_dram *fire_owner;
+static bool fire_boost;
+static bool fire_underflow;
+
+static void fire_dram_reconsider(struct fire_dram *d)
+{
+	lockdep_assert_held(&d->df->lock);
+	d->quiet = false;
+	cancel_delayed_work(&d->settle);
+	if (d->adaptive && d->panel_idle && !d->off && !fire_boost &&
+	    !READ_ONCE(fire_underflow)) {
+		d->deadline = jiffies + msecs_to_jiffies(500);
+		mod_delayed_work(system_wq, &d->settle, msecs_to_jiffies(500));
+	}
+	if (!d->off && update_devfreq(d->df))
+		dev_warn_ratelimited(&d->child->dev, "DRAM restore failed\n");
+}
+
+static void fire_dram_settle(struct work_struct *work)
+{
+	struct fire_dram *d = container_of(to_delayed_work(work), struct fire_dram, settle);
+
+	mutex_lock(&d->df->lock);
+	if (d->adaptive && d->panel_idle && !d->off && !READ_ONCE(fire_boost) &&
+	    !READ_ONCE(fire_underflow) && time_after_eq(jiffies, d->deadline)) {
+		d->quiet = true;
+		if (update_devfreq(d->df)) {
+			d->quiet = false;
+			d->adaptive = false;
+			update_devfreq(d->df);
+		}
+	}
+	mutex_unlock(&d->df->lock);
+}
+
+void fire_dram_panel_idle(bool idle)
+{
+	struct fire_dram *d;
+
+	mutex_lock(&fire_owner_lock);
+	d = fire_owner;
+	if (d) {
+		mutex_lock(&d->df->lock);
+		if (d->adaptive && !d->off) {
+			d->panel_idle = idle;
+			fire_dram_reconsider(d);
+		}
+		mutex_unlock(&d->df->lock);
+	}
+	mutex_unlock(&fire_owner_lock);
+}
+
+void fire_dram_fpsgo(bool boost)
+{
+	struct fire_dram *d;
+
+	mutex_lock(&fire_owner_lock);
+	WRITE_ONCE(fire_boost, boost);
+	d = fire_owner;
+	if (d) {
+		mutex_lock(&d->df->lock);
+		if (d->adaptive && d->panel_idle)
+			fire_dram_reconsider(d);
+		mutex_unlock(&d->df->lock);
+	}
+	mutex_unlock(&fire_owner_lock);
+}
+
+static void fire_dram_recover(struct work_struct *work)
+{
+	fire_dram_panel_idle(false);
+}
+static DECLARE_WORK(fire_recover, fire_dram_recover);
+
+void fire_dram_underflow(void)
+{
+	WRITE_ONCE(fire_underflow, true);
+	schedule_work(&fire_recover);
+}
+
+static ssize_t adaptive_dram_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct fire_dram *d = dev_get_drvdata(dev);
+	ssize_t ret;
+
+	mutex_lock(&d->df->lock);
+	ret = sysfs_emit(buf, "enabled=%d idle=%d quiet=%d boost=%d underflow=%d off=%d\n",
+			 d->adaptive && !READ_ONCE(fire_underflow), d->panel_idle,
+			 d->quiet, READ_ONCE(fire_boost), READ_ONCE(fire_underflow), d->off);
+	mutex_unlock(&d->df->lock);
+	return ret;
+}
+
+static ssize_t adaptive_dram_store(struct device *dev, struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct fire_dram *d = dev_get_drvdata(dev);
+	bool enable;
+	int ret = kstrtobool(buf, &enable);
+
+	if (ret)
+		return ret;
+	mutex_lock(&d->df->lock);
+	if (enable && (READ_ONCE(fire_underflow) || !d->enabled))
+		ret = -EIO;
+	else if (enable && (d->off || !fire_dram_high(readl(d->base + DVFSRC_LEVEL))))
+		ret = -EAGAIN;
+	else {
+		d->adaptive = enable;
+		d->panel_idle = false;
+		fire_dram_reconsider(d);
+	}
+	mutex_unlock(&d->df->lock);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(adaptive_dram);
+#endif
+
 static int fire_set_dram(struct device *dev, unsigned long *freq)
 {
 	struct fire_dram *d = dev_get_drvdata(dev);
@@ -239,6 +368,12 @@ static int fire_set_dram(struct device *dev, unsigned long *freq)
 			gear = 0;
 	}
 
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+	if (!d->off && d->enabled && d->adaptive && d->quiet &&
+	    !READ_ONCE(fire_boost) && !READ_ONCE(fire_underflow) &&
+	    *freq <= FIRE_DRAM_IDLE)
+		gear = 1;
+#endif
 	*freq = gear == 2 ? FIRE_DRAM_HIGH : gear ? FIRE_DRAM_IDLE : FIRE_DRAM_LOW;
 	next = (req & ~FIRE_DRAM_MASK) | gear;
 	if (next == req)
@@ -248,6 +383,10 @@ static int fire_set_dram(struct device *dev, unsigned long *freq)
 			       fire_dram_ready(level, gear), 5, 2000)) {
 		writel((req & ~FIRE_DRAM_MASK) | 2, d->base + DVFSRC_SW_REQ);
 		d->enabled = false;
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+		d->adaptive = false;
+		d->quiet = false;
+#endif
 		d->deep_idle = false;
 		*freq = FIRE_DRAM_HIGH;
 		dev_warn(dev, "DRAM transition timeout, disabling idle mode (level=%#x)\n",
@@ -316,6 +455,11 @@ static int fire_dram_blank(struct notifier_block *nb, unsigned long event, void 
 		return NOTIFY_DONE;
 
 	mutex_lock(&d->df->lock);
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+	d->panel_idle = false;
+	d->quiet = false;
+	cancel_delayed_work(&d->settle);
+#endif
 	d->off = state == MTK_DISP_BLANK_POWERDOWN;
 	update_devfreq(d->df);
 	mutex_unlock(&d->df->lock);
@@ -372,6 +516,13 @@ static void fire_dram_remove(void *arg)
 	struct fire_dram *d = arg;
 	struct device *dev = &d->child->dev;
 
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+	device_remove_file(dev, &dev_attr_adaptive_dram);
+	mutex_lock(&fire_owner_lock);
+	fire_owner = NULL;
+	mutex_unlock(&fire_owner_lock);
+	cancel_delayed_work_sync(&d->settle);
+#endif
 	device_remove_file(dev, &dev_attr_screen_idle);
 	device_remove_file(dev, &dev_attr_dram_level);
 	mtk_disp_notifier_unregister(&d->display);
@@ -433,6 +584,9 @@ static int fire_dram_init(struct device *parent, void __iomem *base)
 			dev_info(dev, "VCORE floor vote ready\n");
 		}
 	}
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+	INIT_DELAYED_WORK(&d->settle, fire_dram_settle);
+#endif
 	d->display.notifier_call = fire_dram_blank;
 	d->display.priority = 100;
 	ret = mtk_disp_notifier_register("fire-dram", &d->display);
@@ -445,6 +599,14 @@ static int fire_dram_init(struct device *parent, void __iomem *base)
 		fire_dram_remove(d);
 		return ret;
 	}
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+	mutex_lock(&fire_owner_lock);
+	fire_owner = d;
+	mutex_unlock(&fire_owner_lock);
+	ret = device_create_file(dev, &dev_attr_adaptive_dram);
+	if (ret)
+		dev_warn(dev, "adaptive DRAM control unavailable: %d\n", ret);
+#endif
 	return devm_add_action_or_reset(parent, fire_dram_remove, d);
 
 remove_df:

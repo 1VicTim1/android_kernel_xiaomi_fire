@@ -36,6 +36,11 @@ config MTK_DVFSRC_STUB
 	  lower DRAM requests during display blank. This driver does not
 	  register a bandwidth provider for the interconnect framework.
 
+config FIRE_ADAPTIVE_DRAM
+	def_bool y
+	depends on ARM64 && MTK_DVFSRC_STUB=y && DEVFREQ_GOV_POWERSAVE=y
+	depends on FIRE_MTK_VENDOR_DRM=y && MTK_FPSGO_V3=y
+
 config MTK_RPMB_SOTER
 	tristate "MediaTek eMMC RPMB interface for the Microtrust TEE"
 	depends on RPMB && MMC_BLOCK

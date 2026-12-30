@@ -3,6 +3,7 @@
  * Copyright (c) 2021 MediaTek Inc.
  */
 
+#include <linux/soc/mediatek/fire-dram.h>
 #include <linux/clk.h>
 #include <linux/sched.h>
 #include <linux/sched/clock.h>
@@ -392,6 +393,9 @@ static irqreturn_t mtk_disp_rdma_irq_handler(int irq, void *dev_id)
 	}
 	if (val & (1 << 4)) {
 		struct mtk_drm_private *drm_priv = NULL;
+#ifdef CONFIG_FIRE_ADAPTIVE_DRAM
+		fire_dram_underflow();
+#endif
 		DDPPR_ERR("[IRQ] %s: underflow! cnt=%d\n",
 			  mtk_dump_comp_str(rdma), priv->underflow_cnt);
 		if (mtk_crtc)
