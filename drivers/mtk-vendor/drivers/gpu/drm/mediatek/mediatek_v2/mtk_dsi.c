@@ -5724,6 +5724,13 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 		if (((!dsi->doze_enabled && !dsi->pending_switch) || force_lcm_update)
 			&& drm_panel_prepare(dsi->panel)) {
 			DDPPR_ERR("failed to prepare the panel\n");
+			/* Balance preconfig before a subsequent prepare retries. */
+			mtk_dsi_disable(dsi);
+			mtk_dsi_poweroff(dsi);
+			if (dsi->slave_dsi) {
+				mtk_dsi_disable(dsi->slave_dsi);
+				mtk_dsi_poweroff(dsi->slave_dsi);
+			}
 			goto out;
 		}
 		CRTC_MMP_MARK(0, dsi_resume, 1, 1);

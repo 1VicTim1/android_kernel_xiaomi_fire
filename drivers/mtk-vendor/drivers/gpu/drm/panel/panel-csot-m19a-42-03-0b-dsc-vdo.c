@@ -394,15 +394,9 @@ static bool fire_fts_flag(bool *flag)
 	return flag && READ_ONCE(*flag);
 }
 
-static int lcm_unprepare(struct drm_panel *panel)
+static void lcm_power_down(struct lcm *ctx)
 {
-	struct lcm *ctx = panel_to_lcm(panel);
 	bool prox, gest;
-
-	pr_err("fire-panel unprepare (prepared=%d)\n", ctx->prepared);
-
-	if (!ctx->prepared)
-		return 0;
 
 	/*
 	 * As the stock module: the FT8725 touch keeps working while the
@@ -415,7 +409,8 @@ static int lcm_unprepare(struct drm_panel *panel)
 	gest = fire_fts_flag(&fts_4n_gesture_status);
 	pr_err("fire-panel: proximity %d gesture %d\n", prox, gest);
 
-	if (!prox) {
+	/* Do not send more DCS commands after a failed initialization. */
+	if (!prox && !ctx->error) {
 		lcm_cmd2_enable(ctx);
 		lcm_dcs_write_seq_static(ctx, 0x28);
 		msleep(35);
@@ -439,6 +434,14 @@ static int lcm_unprepare(struct drm_panel *panel)
 
 	ctx->error = 0;
 	ctx->prepared = false;
+}
+
+static int lcm_unprepare(struct drm_panel *panel)
+{
+	struct lcm *ctx = panel_to_lcm(panel);
+
+	if (ctx->prepared)
+		lcm_power_down(ctx);
 	return 0;
 }
 
@@ -459,20 +462,23 @@ static int lcm_prepare(struct drm_panel *panel)
 	usleep_range(2000, 2100);
 
 	lcm_panel_init(ctx);
+	ret = ctx->error;
+	if (ret < 0) {
+		dev_err(ctx->dev, "fire-panel: DSI init failed: %d\n", ret);
+		lcm_power_down(ctx);
+		return ret;
+	}
+
 	mutex_lock(&ctx->bl_lock);
 	fire_ktd_on(ctx);
 	mutex_unlock(&ctx->bl_lock);
-	if (ctx->bl_level)
+	if (READ_ONCE(ctx->bl_level))
 		schedule_work(&ctx->bl_work);
-
-	ret = ctx->error;
-	if (ret < 0)
-		lcm_unprepare(panel);
 
 	ctx->prepared = true;
 	mtk_panel_tch_rst(panel);
 
-	return ret;
+	return 0;
 }
 
 static int lcm_enable(struct drm_panel *panel)
