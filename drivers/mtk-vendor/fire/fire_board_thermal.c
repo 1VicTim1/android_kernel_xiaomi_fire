@@ -161,8 +161,7 @@ static void fire_try_register_aliases(void)
 		int ch_idx;
 	} zones[] = {
 		{ "mtktsCPU", 1 }, { "mtktsAP", 1 },
-		{ "mtktspa", 1 }, { "mtktspmic", 2 }, { "mt6358tsbuck1", 2 },
-		{ "mt6358tsbuck2", 2 }, { "mt6358tsbuck3", 2 },
+		{ "mtktspa", 1 },
 		{ "mtktsbattery", 3 }, { "mtk-gauge", 3 },
 		{ "mtktscharger", 2 }, { "mtktswmt", 3 }, { "mtktsdctm", 3 },
 	};
@@ -184,7 +183,7 @@ static void fire_try_register_aliases(void)
 	fire_aliases_registered = true;
 
 	cpu_tz = thermal_zone_device_register_with_trips(
-		"mtktscpu", fire_cpu_trips, ARRAY_SIZE(fire_cpu_trips),
+		"fire-board-guard", fire_cpu_trips, ARRAY_SIZE(fire_cpu_trips),
 		fire_ch1, &fire_cpu_ops, &fire_cpu_tzp, 1000, 2000);
 	if (!IS_ERR(cpu_tz))
 		thermal_zone_device_enable(cpu_tz);

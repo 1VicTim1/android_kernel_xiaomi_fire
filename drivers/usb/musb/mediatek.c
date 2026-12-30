@@ -202,7 +202,7 @@ static irqreturn_t mtk_musb_interrupt(int irq, void *dev_id)
 		retval = generic_interrupt(irq, musb);
 
 #if defined(CONFIG_USB_INVENTRA_DMA)
-	if (l1_ints & DMA_INT_STATUS)
+	if ((l1_ints & DMA_INT_STATUS) && musb->dma_controller)
 		retval |= dma_controller_irq(irq, musb->dma_controller);
 #endif
 	return retval;
@@ -219,6 +219,8 @@ static u8 mtk_musb_clearb(void __iomem *addr, unsigned int offset)
 
 	/* W1C */
 	data = musb_readb(addr, offset);
+	if (offset == MUSB_HSDMA_INTR)
+		mb(); /* MT6768 DMA status read must finish before W1C. */
 	musb_writeb(addr, offset, data);
 	return data;
 }
