@@ -274,3 +274,43 @@ the usual fire lunch run m bootimage. After a cold boot wait 55 seconds
 and run bash scripts/fire-hw-report.sh > fire-hw.txt from the kernel
 tree on the ADB host. Review logs before sharing. Kernel access may be
 restricted on user builds. No SELinux relaxation is needed.
+
+## Fire firmware RNG, SYV690 and Type-C follow-up
+
+Baseline 53f7dfcb8, Android 17. One boot showed CRNG ready at 7.231 s,
+metadata fsck reporting 5703 ms at 7.241 s, and an HWRNG seeder failure
+at 8.500 s. Timing alone does not establish where fsck waited.
+
+* The paired MT6768 DTB declares arm,sec-rng with a 16-bit method-fid
+  0x26a and quality 900. The SMC32 convention and magic match the
+  [6.6.58 Fire module](https://github.com/MoonL1ght-Team/android_device_xiaomi_fire-kernel/blob/3ec6fc84a30c343821b7db3051e1cb51a8153b60/vendor_ramdisk/sec-rng.ko)
+  and the [MediaTek driver](https://github.com/zhaoqing412/android_kernel_modules_xiaomi_mt6895-6.12/blob/main/kernel_device_modules-6.12/drivers/char/hw_random/sec-rng.c).
+  The built-in driver rejects invalid or repeated blocks. It exposes no
+  debug readout and leaves the kernel entropy readiness checks in place.
+* SYV690 uses the overlay's syv690,intr_gpio descriptor (pin 102).
+  The IRQ queues I2C work. A newly online charger reporting no charge
+  state gets up to four additional samples spaced 250 ms apart. The
+  5 s poll remains as backup. USB notifies on cable changes and the
+  battery also notifies on charge state and fault changes. Periodic
+  battery sampling remains at 10 s. Input limits and gauge scale are unchanged.
+* HUSB311 tracks orientation, role and attachment instead of publishing
+  every raw DRP toggle. This does not implement new power role controls.
+
+ARM64 object checks with Clang 19 and device/xiaomi/fire/kernel/fire_defconfig
+passed for hw_random, Fire board drivers, MUSB and ECCCI. Both the ROM defconfig
+and gki_defconfig plus fire_6_12.fragment enabled HW_RANDOM_FIRE_SEC,
+FIRE_CHARGER and MEDIATEK_MT6359_AUXADC after olddefconfig. The existing
+SND_SOC_MEDIATEK and SND_SOC_MTK_BTCVSD Kconfig type warnings remain.
+Host simulations exercised invalid and repeated RNG returns, charger
+transitions, partner registration failure and 2125 alternating 0x20/0x30
+CC readings. Only the initial orientation was published in that sequence.
+
+Run scripts/fire-hw-report.sh after each of five cold boots per build.
+Compare medians for CRNG, metadata fsck, enable_screen and boot animation
+completion. Look for fire-sec-rng in rng_current and absence of seeder
+timeouts. Missing logs count as unknown. Compare SystemUI frames over
+matching workloads without bugreport. Check MD1 HS2/READY separately.
+Test ten USB plug cycles with screen on and off, compare charger interrupt
+counts and timestamps against battery_status, then check both orientations,
+OTG, suspend/resume and ADB. Verify current limits with independent hardware.
+The build checks do not establish device performance or USB reliability.

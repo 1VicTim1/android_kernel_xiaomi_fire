@@ -6,8 +6,19 @@ adb shell sh <<'ANDROID'
 echo "Kernel $(uname -r)"
 echo "Boot complete: $(getprop sys.boot_completed)"
 if [ -r /proc/config.gz ]; then
-    zcat /proc/config.gz | grep -E '^CONFIG_(FIRE_TOUCHSCREEN_FT8720|MTK_FINGERPRINT_SUPPORT|GOODIX_FINGERPRINT|FPC_FINGERPRINT|FIRE_MTK_SOUND|SND_SOC_MT6358|NXP_NFC_PN8XT|FIRE_MTK_CCCI|MTK_NET_CCMNI|FIRE_MTK_CONN|CFG80211)='
+    zcat /proc/config.gz | grep -E '^CONFIG_(HW_RANDOM_FIRE_SEC|FIRE_CHARGER|FIRE_TOUCHSCREEN_FT8720|MTK_FINGERPRINT_SUPPORT|GOODIX_FINGERPRINT|FPC_FINGERPRINT|FIRE_MTK_SOUND|SND_SOC_MT6358|NXP_NFC_PN8XT|FIRE_MTK_CCCI|MTK_NET_CCMNI|FIRE_MTK_CONN|CFG80211)='
 fi
+echo 'Boot, firmware RNG and power'
+for path in /sys/class/misc/hw_random/rng_current /sys/class/misc/hw_random/rng_quality \
+            /sys/class/power_supply/usb/online /sys/class/power_supply/battery/status \
+            /sys/class/typec/port0/port_type /sys/class/typec/port0/orientation; do
+    if [ -r "$path" ]; then echo "$path=$(cat "$path")"; fi
+done
+grep -i 'fire-charger' /proc/interrupts
+dmesg 2>/dev/null | grep -Ei 'fire-sec-rng|crng init done|fsck on /metadata|prng_seeder|fire-charger|charger IRQ unavailable|husb311 cc=' | head -40
+logcat -b events -d -v brief | grep -E 'boot_progress_enable_screen|wm_boot_animation_done' | tail -2
+logcat -b all -d -v brief | grep -Ei 'HWRNG read failed|fsck on /metadata|crng init done|fire-sec-rng' | head -12
+dumpsys gfxinfo com.android.systemui | grep -Ei 'total frames rendered|janky frames|percentile:' | head -8
 echo 'Touch, fingerprint and vibrator'
 grep -Ei 'fts_ts|fpc|goodix|fingerprint' /proc/interrupts
 grep -Ei 'focaltech|fts_ts|fpc|goodix|fingerprint' /proc/bus/input/devices

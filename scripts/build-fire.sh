@@ -7,6 +7,8 @@ out=$(realpath -m "${FIRE_OUT:-$root/../out-fire-6.12}")
 jobs=${JOBS:-$(nproc)}
 case "${1:-image}" in
     check) targets=(drivers/spi/spi-mt65xx.o
+                    drivers/char/hw_random/
+                    drivers/mtk-vendor/fire/{fire_charger,fire_battery,fire_husb311}.o
                     drivers/usb/musb/
                     drivers/mtk-vendor/drivers/misc/mediatek/eccci/
                     drivers/mtk-vendor/drivers/input/fingerprint/
@@ -127,7 +129,7 @@ bindgen --version
 unset KCONFIG_CONFIG
 bash scripts/kconfig/merge_config.sh -m -O "$out" arch/arm64/configs/gki_defconfig fire_6_12.fragment
 make O="$out" -j"$jobs" olddefconfig
-for option in SPI_MT65XX FIRE_TOUCHSCREEN_FT8720 RUST FIRE_MTK_SOUND \
+for option in HW_RANDOM_FIRE_SEC FIRE_CHARGER MEDIATEK_MT6359_AUXADC SPI_MT65XX FIRE_TOUCHSCREEN_FT8720 RUST FIRE_MTK_SOUND \
               MTK_FINGERPRINT_SUPPORT GOODIX_FINGERPRINT FPC_FINGERPRINT \
               SND_SOC_MT6768_MT6358 SND_SOC_MT6358 SND_SOC_AW87XXX \
               SND_SOC_SIA8152S NXP_NFC_PN8XT FIRE_MTK_CCCI MTK_NET_CCMNI \

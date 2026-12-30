@@ -594,6 +594,8 @@ config HW_RANDOM_FIRE_SEC
 	default y if FIRE_KEEP_BOOT_RESOURCES
 	help
 	  Register the MT6768 firmware RNG using the stock Fire device tree.
+	  This requires the SiP SMC32 service specified by the arm,sec-rng
+	  node. Other MediaTek firmwares may not implement that service.
 	  Build this in so the RNG is available before Android init.
 
 endif # HW_RANDOM
