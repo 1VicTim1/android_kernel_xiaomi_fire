@@ -294,14 +294,41 @@ static int fire_bat_get(struct power_supply *psy, enum power_supply_property psp
 	return 0;
 }
 
+static enum power_supply_usb_type fire_usb_type(const struct fire_charger_state *st)
+{
+	if (!st->online)
+		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+
+	/* Only report BC1.2 results explicitly identified by SYV690. */
+	switch (st->vbus_type) {
+	case 1:
+		return POWER_SUPPLY_USB_TYPE_SDP;
+	case 2:
+		return POWER_SUPPLY_USB_TYPE_CDP;
+	case 3:
+		return POWER_SUPPLY_USB_TYPE_DCP;
+	default:
+		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+	}
+}
+
 static int fire_usb_get(struct power_supply *psy, enum power_supply_property psp,
 			union power_supply_propval *val)
 {
 	struct fire_battery *fb = power_supply_get_drvdata(psy);
+	struct fire_charger_state st;
 
-	if (psp != POWER_SUPPLY_PROP_ONLINE)
+	switch (psp) {
+	case POWER_SUPPLY_PROP_ONLINE:
+		val->intval = fire_usb_online(fb);
+		break;
+	case POWER_SUPPLY_PROP_USB_TYPE:
+		val->intval = fire_charger_get(&st) ? POWER_SUPPLY_USB_TYPE_UNKNOWN :
+						     fire_usb_type(&st);
+		break;
+	default:
 		return -EINVAL;
-	val->intval = fire_usb_online(fb);
+	}
 	return 0;
 }
 
@@ -321,6 +348,7 @@ static const enum power_supply_property fire_bat_props[] = {
 
 static const enum power_supply_property fire_usb_props[] = {
 	POWER_SUPPLY_PROP_ONLINE,
+	POWER_SUPPLY_PROP_USB_TYPE,
 };
 
 static const struct power_supply_desc fire_bat_desc = {
@@ -334,6 +362,10 @@ static const struct power_supply_desc fire_bat_desc = {
 static const struct power_supply_desc fire_usb_desc = {
 	.name = "usb",
 	.type = POWER_SUPPLY_TYPE_USB,
+	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
+		     BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+		     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
+		     BIT(POWER_SUPPLY_USB_TYPE_DCP),
 	.properties = fire_usb_props,
 	.num_properties = ARRAY_SIZE(fire_usb_props),
 	.get_property = fire_usb_get,

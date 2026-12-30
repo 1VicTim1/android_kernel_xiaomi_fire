@@ -98,7 +98,7 @@ static void fire_chg_update(void)
 {
 	struct fire_charger_state st = {};
 	unsigned int r0b, r0c, r0e, r11, r12;
-	bool cable, changed;
+	bool cable, usb_changed, changed;
 
 	if (regmap_read(fire_chg.map, REG0B, &r0b) ||
 	    regmap_read(fire_chg.map, REG0C, &r0c) ||
@@ -142,7 +142,8 @@ static void fire_chg_update(void)
 
 	/* Only the worker writes the snapshot after the initial probe. */
 	cable = !fire_chg.ready || st.online != fire_chg.st.online;
-	changed = cable || st.chrg_stat != fire_chg.st.chrg_stat ||
+	usb_changed = cable || st.vbus_type != fire_chg.st.vbus_type;
+	changed = usb_changed || st.chrg_stat != fire_chg.st.chrg_stat ||
 		  st.faults != fire_chg.st.faults;
 	if (changed || time_after(jiffies, fire_chg.next_dump)) {
 		u8 regs[REG14 + 1];
@@ -165,7 +166,7 @@ static void fire_chg_update(void)
 	if (!st.online || st.chrg_stat || st.faults)
 		fire_chg.retries = 0;
 
-	if (cable)
+	if (usb_changed)
 		fire_chg_notify("usb");
 	if (changed)
 		fire_chg_notify("battery");

@@ -410,3 +410,13 @@ covered 16-bit samples and 21-bit counters at 5/10 milliohms and
 compare signed battery current_now with changes in charge_counter over
 a steady ten-minute interval. The physical shunt still needs confirmation.
 USB input current includes system load and is not battery current.
+
+## SYV690 USB reporting
+
+Expose usb_type alongside online, and notify on a change of VBUS_STAT
+even if VBUS stays present. A host test covered all eight REG0B values
+with and without a cable. The ARM64 battery, charger and gauge objects
+compiled and linked relocatably against the ROM config. Check the active
+bracketed type in /sys/class/power_supply/usb/usb_type on a computer,
+wall supply and after disconnect. Unknown remains valid when the charger
+cannot complete BC1.2. No D+/D- switch or input limit changes.
