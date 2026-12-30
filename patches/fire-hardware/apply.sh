@@ -3,8 +3,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../../.." && pwd)
 cd "$root"
-repos=(hardware/xiaomi vendor/xiaomi/fire hardware/xiaomi)
-files=(fingerprint.patch vendor.patch fingerprint-registration.patch)
+repos=(frameworks/native hardware/xiaomi vendor/xiaomi/fire hardware/xiaomi)
+files=(../frameworks_native/0001-libgui-feed-frames-to-mtk-fpsgo.patch fingerprint.patch vendor.patch fingerprint-registration.patch)
 rc=vendor/xiaomi/fire/proprietary/vendor/etc/init/nfc-service-nxp.rc
 for needle in 'service vendor.nfc_hal_service /vendor/bin/hw/android.hardware.nqnfc-service.nxp' 'ro.boot.board_id=S98029AA1' 'ro.boot.board_id=S98029BA1' 'start vendor.nfc_hal_service'; do
     grep -Fq "$needle" "$rc" || { echo "Unexpected NFC init configuration: $rc" >&2; exit 1; }

@@ -293,6 +293,7 @@ PRODUCT_PACKAGES += \
     android.hardware.ir-service.example
 
 # Power
+$(call soong_config_set_bool,libgui,support_mtk_fpsgo,true)
 PRODUCT_PACKAGES += \
     android.hardware.power-service.lineage-libperfmgr \
     fire_powerhint_g75 \
