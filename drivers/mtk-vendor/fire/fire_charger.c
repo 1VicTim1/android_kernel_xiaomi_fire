@@ -131,15 +131,6 @@ static void fire_chg_update(void)
 					   FIELD_PREP(REG00_IINLIM, fire_chg.iinlim));
 	}
 
-	/*
-	 * Stay awake while plugged in, as the stock USB driver does: suspend
-	 * takes USB (and adb) down with it.
-	 */
-	if (st.online && !fire_chg.ws->active)
-		__pm_stay_awake(fire_chg.ws);
-	else if (!st.online && fire_chg.ws->active)
-		__pm_relax(fire_chg.ws);
-
 	/* Only the worker writes the snapshot after the initial probe. */
 	cable = !fire_chg.ready || st.online != fire_chg.st.online;
 	usb_changed = cable || st.vbus_type != fire_chg.st.vbus_type;
@@ -156,6 +147,8 @@ static void fire_chg_update(void)
 		fire_chg.next_dump = jiffies + 60 * HZ;
 	}
 	mutex_lock(&fire_chg_lock);
+	if (cable && st.online)
+		__pm_stay_awake(fire_chg.ws);
 	fire_chg.st = st;
 	fire_chg.ready = true;
 	mutex_unlock(&fire_chg_lock);
@@ -170,6 +163,13 @@ static void fire_chg_update(void)
 		fire_chg_notify("usb");
 	if (changed)
 		fire_chg_notify("battery");
+
+	/*
+	 * power_supply_changed() takes its own wake reference before
+	 * queuing the uevent. Keep ours until both consumers have it.
+	 */
+	if (!st.online)
+		__pm_relax(fire_chg.ws);
 }
 
 static void fire_chg_work(struct work_struct *work)
@@ -225,7 +225,11 @@ static int fire_chg_pm_notify(struct notifier_block *nb, unsigned long ev,
 			      void *unused)
 {
 	if (ev == PM_POST_SUSPEND) {
-		__pm_wakeup_event(fire_chg.ws, 3000);
+		/* A timed wake must not expire the plugged-in wake hold. */
+		mutex_lock(&fire_chg_lock);
+		if (!fire_chg.st.online)
+			__pm_wakeup_event(fire_chg.ws, 3000);
+		mutex_unlock(&fire_chg_lock);
 		mod_delayed_work(system_wq, &fire_chg.work, 0);
 	}
 	return NOTIFY_OK;
