@@ -288,6 +288,36 @@
       "Node": "GPUBoostOpp",
       "Duration": 0,
       "Value": "13"
+    },
+    {
+      "PowerHint": "GAME",
+      "Node": "TAUclampMin",
+      "Duration": 0,
+      "Value": "25"
+    },
+    {
+      "PowerHint": "GAME_LOADING",
+      "Node": "TAUclampMin",
+      "Duration": 3000,
+      "Value": "50"
+    },
+    {
+      "PowerHint": "GAME_LOADING",
+      "Node": "CPULittleMinFreq",
+      "Duration": 3000,
+      "Value": "1500000"
+    },
+    {
+      "PowerHint": "GAME_LOADING",
+      "Node": "CPUBigMinFreq",
+      "Duration": 3000,
+      "Value": "1710000"
+    },
+    {
+      "PowerHint": "GAME_LOADING",
+      "Node": "GPUBoostOpp",
+      "Duration": 3000,
+      "Value": "22"
     }
   ]
 }

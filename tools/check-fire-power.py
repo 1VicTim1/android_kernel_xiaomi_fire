@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Check Fire libperfmgr node references and first-active-value arbitration."""
+import json
+from pathlib import Path
+
+cfg = json.loads((Path(__file__).resolve().parents[1] / "configs/powerhint.json").read_text())
+nodes = {n["Name"]: n for n in cfg["Nodes"]}
+assert len(nodes) == len(cfg["Nodes"]) == len({n["Path"] for n in nodes.values()})
+actions = {}
+for n in nodes.values():
+    values = n["Values"]
+    assert values and len(set(values)) == len(values)
+    default = n.get("DefaultIndex", len(values) - 1)
+    assert 0 <= default < len(values)
+    if n.get("Type") == "Property":
+        assert values[default] == ""
+    else:
+        assert all(values)
+for a in cfg["Actions"]:
+    node = a["Node"]
+    hint = actions.setdefault(a["PowerHint"], {})
+    assert node not in hint and a["Value"] in nodes[node]["Values"]
+    assert isinstance(a["Duration"], int) and a["Duration"] >= 0
+    hint[node] = (a["Value"], a["Duration"])
+
+
+def select(node, active, elapsed=0):
+    values = nodes[node]["Values"]
+    votes = [actions[h][node] for h in active if node in actions[h]]
+    live = [values.index(v) for v, ms in votes if not ms or elapsed < ms]
+    return values[min(live, default=nodes[node].get("DefaultIndex", len(values) - 1))]
+
+
+assert actions["GAME"] == {"TAUclampMin": ("25", 0)}
+assert all(0 < ms <= 3000 for _, ms in actions["GAME_LOADING"].values())
+game = ["GAME", "GAME_LOADING"]
+assert select("TAUclampMin", game) == "50"
+assert select("TAUclampMin", game + ["LAUNCH", "INTERACTION"]) == "100"
+assert select("CPUBigMinFreq", game + ["INTERACTION"]) == "1710000"
+assert select("GPUBoostOpp", game + ["LAUNCH"]) == "13"
+assert select("TAUclampMin", game, 3000) == "25"
+assert select("TAUclampMin", []) == "0"
+for node in ("CPULittleMinFreq", "CPUBigMinFreq", "GPUBoostOpp", "DRAMMinFreq"):
+    assert select(node, game, 3000) == select(node, [])
+print(f"OK: {len(nodes)} nodes, {len(actions)} hints, game overlap and release")
