@@ -83,9 +83,17 @@ cat /proc/asound/cards /proc/asound/pcm
 ls -l /dev/nq-nci
 dumpsys nfc | grep -iE 'mState=|mIsNfcEnabled|mIsHalBound' | head -10
 echo 'MD1 boot and hardware events'
-getprop vendor.mtk.md1.status
-service check android.hardware.radio.data.IRadioData/slot1
+for prop in vendor.mtk.md1.status vendor.ril.mtk gsm.version.baseband; do
+    echo "$prop=$(getprop "$prop")"
+done
+for slot in slot1 slot2; do
+    for iface in data.IRadioData modem.IRadioModem sim.IRadioSim network.IRadioNetwork voice.IRadioVoice messaging.IRadioMessaging; do
+        service check "android.hardware.radio.$iface/$slot"
+    done
+done
 service check phone
+service check isub
+echo "Global mobile_data=$(settings get global mobile_data)"
 # The brief warning log below omits informational boot diagnostics.
 pattern='fire-gauge: R_FG|software IO TLB|swiotlb|musb.*DMA addr|ccci.*(HS1|HS2|MD1 boot|md_state change|md-vmodem)|fire_vibrator|leds/vibrator|leds vibrator|pn8xt_nfc_pwr|nfc_dev_ioctl|NfccReset'
 if ! dmesg 2>/dev/null | grep -iE "$pattern"; then

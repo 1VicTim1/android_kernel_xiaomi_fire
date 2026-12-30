@@ -464,3 +464,36 @@ panel prepare. A missing USB session alone does not establish a kernel hang.
 PSTORE_RAM and PSTORE_CONSOLE are enabled. No explicit ramoops node was
 found in the paired base DTB or overlay. Check the live tree and registered
 backend before relying on persistence. No reserved memory was reassigned.
+
+## MD1 follow-up after FIRE_RADIO.zip
+
+The report identifies 9969c5ad3, slot A. ECCCI was unchanged through
+fd6f08232. At 13.682142 s both VMODEM readings were 750000 uV.
+The send returned 0 at 13.682243 s. At 13.800891 s both readings
+were 500000 uV with the regulator still enabled. This bounds the
+observed change to 118.749 ms and does not identify a writer.
+Control RX remained empty and both ring cursors matched on Q1 and Q4
+at 1014 and 5006 ms. RPC 13/13 and FS 126/135 are transport counts,
+not a guarantee of successful operations. HS2 timed out at 50.048760 s.
+
+The first MD1 power-on on generation 6293 arms a two-second regmap
+trace for the VMODEM selector only. Check watch ret=0 and compare
+selector 40 (750 mV) with 0 (500 mV) on the MT6358. Up to eight
+successful writes include monotonic timestamps and kernel symbol names.
+An empty trace cannot exclude a different regmap, bulk transfers, firmware
+or hardware changes. The trace does not change voltage requests.
+Sampling targets 5/10/20/50/100 ms on an independent worker. Use the
+actual HS1+ offsets as scheduling can delay a sample. Later samples
+remain in the FSM. Check HS2 fs/rpc rx/tx for the last two header sequence
+numbers and lengths in each direction. RX result is the dispatch return,
+TX result is bytes written or an error. Neither is a modem operation result.
+No FS/RPC payloads are logged by these additions.
+
+Compiled ECCCI and linked relocatably with regmap.o against device
+9ff1c7bcc after olddefconfig. The standalone build-fire.sh check passed
+and a host test verified the bounded histories and state filtering.
+Full image and handset validation remain pending. After a cold boot run
+bash scripts/fire-hw-report.sh > fire-radio-next.txt 2>&1 from an ADB
+host around 60 seconds after power on. Check for READY, non-empty
+baseband, Radio services, SIM state and working calls/data. Compare
+against a working 6.6 run before changing any regulator policy.
