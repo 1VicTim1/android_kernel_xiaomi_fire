@@ -1,0 +1,29 @@
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java b/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
+index 8f4376f..c5d98e6 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
+@@ -1534,16 +1534,20 @@ public class KeyguardIndicationController {
+          if (showbatteryInfo) {
+             List<String> chargingDetails = new ArrayList<>();
++            // On Fire the wired values describe an input budget, not live power.
++            final boolean fireUsb = mPowerPluggedInWired && "fire".equals(android.os.Build.DEVICE);
++            final String limit = fireUsb
++                    ? ("ru".equals(Locale.getDefault().getLanguage()) ? "макс. " : "max ") : "";
+             if (mChargingCurrent >= mCurrentDivider * 1000) {
+-                chargingDetails.add(String.format(Locale.US, "%.1f",
++                chargingDetails.add(limit + String.format(Locale.US, "%.1f",
+                         (mChargingCurrent / (float) mCurrentDivider / 1000f)) + "A");
+             } else if (mChargingCurrent > 0) {
+-                chargingDetails.add(String.format(Locale.US, "%.0f",
++                chargingDetails.add(limit + String.format(Locale.US, "%.0f",
+                         (mChargingCurrent / (float) mCurrentDivider)) + "mA");
+             }
+             if (mChargingWattage > 0) {
+-                chargingDetails.add(String.format(Locale.US, "%.1f",
++                chargingDetails.add(limit + String.format(Locale.US, "%.1f",
+                         (mChargingWattage / (float) mCurrentDivider / 1000f)) + "W");
+             }
+-            if (mChargingVoltage > 0) {
++            if (!fireUsb && mChargingVoltage > 0) {
+                 chargingDetails.add(String.format(Locale.US, "%.1f",
+                         (mChargingVoltage / 1000000f)) + "V");
