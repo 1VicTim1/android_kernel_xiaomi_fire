@@ -191,9 +191,3 @@ Fire USB. Missing limits give no estimate. Rebuild boot and vendor with
 the new kernel and Health service. Check dumpsys battery against usb/uevent.
 A type 5 laptop at a 500 mA limit should report 500000 and 5000000,
 even when battery/current_now is negative. These are nominal limits.
-
-The paired frameworks/base SystemUI patch marks wired current and power
-as limits in lock screen details on Fire. Omit the nominal 5 V value
-there to avoid confusing it with measured VBUS. Rebuild SystemUI as
-part of the ROM. Both Android patches passed forward and reverse checks
-against crDroid 17.0. Test the resulting ROM on device.
