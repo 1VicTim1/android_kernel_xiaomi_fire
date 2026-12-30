@@ -228,3 +228,49 @@ arm64 LLVM 19 against the existing check configuration. Neither a full
 boot image nor a hardware run was performed. NFC variant selection, the
 fingerprint AIDL session crash and transient vibrator trigger conflict
 require separate Android changes.
+
+## Fire 53f7dfcb8 follow-up — vibrator, MD1 and MUSB
+
+The Dec 30 archive shows a duplicate vibrator/activate at 8.573 s.
+System init still writes transient even with the vendor write removed.
+Only the Fire vibrator sets LED_SYSFS_DISABLE. The generic LED brightness
+and trigger stores now return EBUSY. Native state, duration and activate
+are independent device attributes. An init warning about the rejected
+trigger is possible. The duplicate file warning and lost controls should
+be gone. Check short and long haptics and that the motor stops.
+
+The 6.6.58 vendor_dlkm ccci_md_all.ko in MoonL1ght-Team's
+android_device_xiaomi_fire-kernel 17.0 uses a 172-byte multi-MPU packet
+on HIF 1, as observed here. The ccci_ccif.ko FS/RPC sequence assertion
+also matches the HS2 wait state. In the failing run all 23 CCIF samples
+show 140 interrupts and none on q0. This does not prove a lost interrupt.
+After 50 and 250 polling iterations waiting for HS2, check normal queues
+0/1/4 and schedule their existing worker only for unread data. There is
+no forced READY, timeout extension or new voltage request. Capture MD1
+boot, HS2 wait, HS2 q and HS2 requeued lines. RX read != write means
+pending host work. TX read != write means the modem has not consumed
+the entire ring at the instant sampled. Compare VMODEM at HS1 and while
+waiting with the timeout dump. Empty rings and no requeue rule out
+this recovery path at those sample times. Check for real HS2, READY,
+RadioData service, SIM registration and data with Wi-Fi off.
+
+MUSB changes backport Linux a21aced0fc77 and 0a3f238ecbc5. An OUT
+request must not flush an already acknowledged RX packet. Check repeated
+ADB transfers with matching hashes and USB after suspend/resume. Test
+unpaced fastboot stage with a small disposable file only after verifying
+fastbootd uses the updated kernel and getvar is-userspace returns yes.
+Stage support and the kernel used by recovery must be checked separately.
+No USB timing change in the host tool is required by the patch.
+
+Local checks with Android clang 19 r536225 and Rust 1.82.0-dev used
+gki_defconfig + fire_6_12.fragment and olddefconfig via
+scripts/build-fire.sh check. MUSB gadget, MediaTek glue, PIO and CCIF
+are built in. Target compilation and an ld.lld -r link of MUSB, ECCCI
+and fire_vibrator.o passed. Two existing ASoC Kconfig type warnings
+remain. No full Android image build or device run here.
+
+For a device already on the matching fingerprint-fixed vendor, after
+the usual fire lunch run m bootimage. After a cold boot wait 55 seconds
+and run bash scripts/fire-hw-report.sh > fire-hw.txt from the kernel
+tree on the ADB host. Review logs before sharing. Kernel access may be
+restricted on user builds. No SELinux relaxation is needed.
