@@ -136,7 +136,8 @@
         "",
         "AUDIO_STREAMING_LOW_LATENCY"
       ],
-      "Type": "Property"
+      "Type": "Property",
+      "DefaultIndex": 0
     },
     {
       "Name": "PowerHALRenderingState",
@@ -145,7 +146,8 @@
         "",
         "EXPENSIVE_RENDERING"
       ],
-      "Type": "Property"
+      "Type": "Property",
+      "DefaultIndex": 0
     }
   ],
   "Actions": [
