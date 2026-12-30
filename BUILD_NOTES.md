@@ -565,3 +565,15 @@ drivers/soc/mediatek/mtk-dvfsrc-stub.o using the ROM config. Host tests
 and arm64 compilation passed. Check DRAM type, steps, selected firmware,
 SMC results, HS2 and display resume on hardware. No voltage or VMODEM
 policy changes. The link to the modem timeout remains unconfirmed.
+
+### SYV690 input policy
+Probe, detach, SDP and unidentified sources cap REG00 at 500 mA or a
+lower detected/DT limit. Only CDP/DCP may use up to 1500 mA within DT.
+Unknown wall adapters may charge slowly until BC1.2 routing is verified.
+No DP/DM forcing. USB current_max and input_current_limit report REG00
+readback in uA. voltage_max is the nominal 5 V USB budget, voltage_now
+is the VBUS ADC in uV. There is no measured input current.
+Run python3 scripts/fire-test-input.py and python3 scripts/fire-test-battery.py.
+Both host tests and arm64 charger, gauge and battery object builds passed.
+Check cold plug, CDP/DCP to laptop replug, OTG and unplug on hardware.
+Compare usb/uevent with a data-capable USB meter and fire-charger logs.

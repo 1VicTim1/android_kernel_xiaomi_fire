@@ -94,6 +94,38 @@ static void fire_chg_notify(const char *name)
 	}
 }
 
+/*
+ * Only confirmed BC1.2 charging ports permit the board's higher limit.
+ * Never raise a lower limit selected by the chip on an unknown port.
+ */
+static int fire_set_input_limit(unsigned int type, int *limit_ma)
+{
+	unsigned int reg, old, target;
+	int ret;
+
+	ret = regmap_read(fire_chg.map, REG00, &reg);
+	if (ret)
+		return ret;
+	old = FIELD_GET(REG00_IINLIM, reg);
+	target = min(fire_chg.iinlim, (1500U - 100) / 50);
+	if (type != 2 && type != 3)
+		target = min3(old, target, (500U - 100) / 50);
+	if (target != old) {
+		ret = regmap_update_bits(fire_chg.map, REG00, REG00_IINLIM,
+					 FIELD_PREP(REG00_IINLIM, target));
+		if (ret)
+			return ret;
+		ret = regmap_read(fire_chg.map, REG00, &reg);
+		if (ret)
+			return ret;
+		if (FIELD_GET(REG00_IINLIM, reg) > target)
+			return -EIO;
+	}
+	if (limit_ma)
+		*limit_ma = 100 + 50 * FIELD_GET(REG00_IINLIM, reg);
+	return 0;
+}
+
 static void fire_chg_update(void)
 {
 	struct fire_charger_state st = {};
@@ -109,39 +141,30 @@ static void fire_chg_update(void)
 
 	st.vbus_type = FIELD_GET(REG0B_VBUS_STAT, r0b);
 	st.chrg_stat = FIELD_GET(REG0B_CHRG_STAT, r0b);
-	st.online = (r0b & REG0B_PG_STAT) || (r11 & REG11_VBUS_GD);
+	st.online = st.vbus_type != 7 &&
+		    ((r0b & REG0B_PG_STAT) || (r11 & REG11_VBUS_GD));
 	st.faults = r0c;
 	st.vbat_mv = 2304 + 20 * FIELD_GET(REG0E_BATV, r0e);
 	st.vbus_mv = st.online ? 2600 + 100 * FIELD_GET(REG11_VBUSV, r11) : 0;
 	st.ichg_ma = 50 * FIELD_GET(REG12_ICHGR, r12);
 
-	/*
-	 * The chip's own input detection sets IINLIM after every plug in.
-	 * BC1.2 does not work here (the stock driver first switches D+/D-
-	 * to the charger with the usb_switch GPIOs), so even wall adapters
-	 * come out as "unknown adapter" with 500 mA. Put the DT limit back
-	 * unless it is a real SDP; VINDPM (4.5 V) backs off on weak sources.
-	 */
-	if (st.online && st.vbus_type != 1) {
-		unsigned int r00;
-
-		if (!regmap_read(fire_chg.map, REG00, &r00) &&
-		    FIELD_GET(REG00_IINLIM, r00) != fire_chg.iinlim)
-			regmap_update_bits(fire_chg.map, REG00, REG00_IINLIM,
-					   FIELD_PREP(REG00_IINLIM, fire_chg.iinlim));
-	}
+	/* Reset the ceiling on disconnect too, before the next detection. */
+	if (fire_set_input_limit(st.online ? st.vbus_type : 0,
+				 st.online ? &st.input_limit_ma : NULL))
+		pr_warn_ratelimited("fire-charger: cannot verify input limit\n");
 
 	/* Only the worker writes the snapshot after the initial probe. */
 	cable = !fire_chg.ready || st.online != fire_chg.st.online;
-	usb_changed = cable || st.vbus_type != fire_chg.st.vbus_type;
+	usb_changed = cable || st.vbus_type != fire_chg.st.vbus_type ||
+		      st.input_limit_ma != fire_chg.st.input_limit_ma;
 	changed = usb_changed || st.chrg_stat != fire_chg.st.chrg_stat ||
 		  st.faults != fire_chg.st.faults;
 	if (changed || time_after(jiffies, fire_chg.next_dump)) {
 		u8 regs[REG14 + 1];
 
-		pr_info("fire-charger: online %d type %u stat %u vbus %d mV ichg %d mA fault %#x\n",
+		pr_info("fire-charger: online %d type %u stat %u vbus %d mV ichg %d mA iinlim %d mA fault %#x\n",
 			st.online, st.vbus_type, st.chrg_stat, st.vbus_mv,
-			st.ichg_ma, st.faults);
+			st.ichg_ma, st.input_limit_ma, st.faults);
 		if (!regmap_bulk_read(fire_chg.map, 0, regs, sizeof(regs)))
 			pr_debug("fire-charger: regs %*ph\n", (int)sizeof(regs), regs);
 		fire_chg.next_dump = jiffies + 60 * HZ;
@@ -281,8 +304,7 @@ static int fire_chg_probe(struct i2c_client *client)
 	/* watchdog off first, so the limits stay */
 	ret = regmap_update_bits(fire_chg.map, REG07, REG07_WATCHDOG, 0);
 	fire_chg.iinlim = (ilim - 100) / 50;
-	ret = ret ?: regmap_update_bits(fire_chg.map, REG00, REG00_IINLIM,
-					FIELD_PREP(REG00_IINLIM, fire_chg.iinlim));
+	ret = ret ?: fire_set_input_limit(0, NULL);
 	ret = ret ?: regmap_update_bits(fire_chg.map, REG04, REG04_ICHG,
 					FIELD_PREP(REG04_ICHG, ichg / 64));
 	ret = ret ?: regmap_update_bits(fire_chg.map, REG06, REG06_VREG,

@@ -342,6 +342,21 @@ static int fire_usb_get(struct power_supply *psy, enum power_supply_property psp
 	case POWER_SUPPLY_PROP_ONLINE:
 		val->intval = fire_usb_online(fb);
 		break;
+	case POWER_SUPPLY_PROP_CURRENT_MAX:
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+		val->intval = 0;
+		if (fire_charger_get(&st) || !st.online)
+			break;
+		if (psp == POWER_SUPPLY_PROP_VOLTAGE_NOW)
+			val->intval = st.vbus_mv * 1000;
+		else if (psp == POWER_SUPPLY_PROP_VOLTAGE_MAX)
+			/* Nominal USB budget. No high-voltage negotiation. */
+			val->intval = st.input_limit_ma ? 5000000 : 0;
+		else
+			val->intval = st.input_limit_ma * 1000;
+		break;
 	case POWER_SUPPLY_PROP_USB_TYPE:
 		val->intval = fire_charger_get(&st) ? POWER_SUPPLY_USB_TYPE_UNKNOWN :
 						     fire_usb_type(&st);
@@ -369,6 +384,10 @@ static const enum power_supply_property fire_bat_props[] = {
 static const enum power_supply_property fire_usb_props[] = {
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_USB_TYPE,
+	POWER_SUPPLY_PROP_CURRENT_MAX,
+	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+	POWER_SUPPLY_PROP_VOLTAGE_MAX,
+	POWER_SUPPLY_PROP_VOLTAGE_NOW,
 };
 
 static const struct power_supply_desc fire_bat_desc = {

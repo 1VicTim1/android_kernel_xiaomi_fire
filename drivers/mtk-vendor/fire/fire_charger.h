@@ -7,6 +7,7 @@ struct fire_charger_state {
 	unsigned int vbus_type;	/* REG0B VBUS_STAT: 1 SDP, 2 CDP, 3 DCP, ... */
 	unsigned int chrg_stat;	/* 0 none, 1 pre, 2 fast, 3 done */
 	unsigned int faults;
+	int input_limit_ma; /* REG00 readback, zero when unavailable */
 	int vbat_mv, vbus_mv, ichg_ma;
 };
 
