@@ -157,10 +157,9 @@ static int fire_volt_read(u32 reg, u32 shift)
 	return ((val >> shift) & 0x7f) * VOLT_STEP + VOLT_BASE;
 }
 
-static int fire_volt_write(u32 reg, u32 da_reg, u32 da_shift, u32 volt)
+static int fire_volt_write_from(u32 reg, u32 da_reg, u32 da_shift, u32 volt, int old)
 {
 	u32 sel = DIV_ROUND_UP(volt - VOLT_BASE, VOLT_STEP);
-	int old = fire_volt_read(da_reg, da_shift);
 	int ret, i;
 
 	if (old < 0)
@@ -181,23 +180,32 @@ static int fire_volt_write(u32 reg, u32 da_reg, u32 da_shift, u32 volt)
 	return -EIO;
 }
 
+static int fire_volt_write(u32 reg, u32 da_reg, u32 da_shift, u32 volt)
+{
+	return fire_volt_write_from(reg, da_reg, da_shift, volt,
+				    fire_volt_read(da_reg, da_shift));
+}
+
 static u32 fire_sram_for(u32 vproc)
 {
 	return clamp_t(u32, vproc + VSRAM_VPROC_GAP, VSRAM_MIN, VSRAM_MAX);
 }
 
 /* Move VPROC, keeping VSRAM above it and within the allowed gap. */
-static int fire_buck_set(int b, u32 target)
+static int fire_buck_set(int b, u32 target, int vproc)
 {
 	const struct fire_buck *bk = &fire_bucks[b];
-	int vproc, vsram, ret;
+	int vsram, ret;
 
 	target = min_t(u32, target, VPROC_MAX);
+	/*
+	 * fire_dvfs just sampled this rail under fire.lock. Never reuse
+	 * that sample across a write or a subsequent transition.
+	 */
 	if (fire.sram_track[b])
-		return fire_volt_write(bk->vsel, bk->da_vsel, 0, target);
+		return fire_volt_write_from(bk->vsel, bk->da_vsel, 0, target, vproc);
 
 	for (;;) {
-		vproc = fire_volt_read(bk->da_vsel, 0);
 		vsram = fire_volt_read(bk->sram_da_vsel, 8);
 		if (vproc < 0 || vsram < 0)
 			return -EIO;
@@ -232,6 +240,7 @@ static int fire_buck_set(int b, u32 target)
 		}
 		if (ret)
 			return ret;
+		vproc = fire_volt_read(bk->da_vsel, 0);
 	}
 }
 
@@ -272,7 +281,7 @@ static int fire_dvfs(int pll, int idx)
 	if (cur < 0)
 		return cur;
 	if (v_12 > cur) {
-		ret = fire_buck_set(0, v_12);
+		ret = fire_buck_set(0, v_12, cur);
 		if (ret)
 			return ret;
 	}
@@ -280,7 +289,7 @@ static int fire_dvfs(int pll, int idx)
 	if (cur < 0)
 		return cur;
 	if (v_l > cur) {
-		ret = fire_buck_set(1, v_l);
+		ret = fire_buck_set(1, v_l, cur);
 		if (ret)
 			return ret;
 	}
@@ -293,10 +302,12 @@ static int fire_dvfs(int pll, int idx)
 	}
 
 	/* down: voltage last; a failure here only costs power */
-	if ((int)v_12 < fire_volt_read(fire_bucks[0].da_vsel, 0))
-		fire_buck_set(0, v_12);
-	if ((int)v_l < fire_volt_read(fire_bucks[1].da_vsel, 0))
-		fire_buck_set(1, v_l);
+	cur = fire_volt_read(fire_bucks[0].da_vsel, 0);
+	if ((int)v_12 < cur)
+		fire_buck_set(0, v_12, cur);
+	cur = fire_volt_read(fire_bucks[1].da_vsel, 0);
+	if ((int)v_l < cur)
+		fire_buck_set(1, v_l, cur);
 
 	return 0;
 }

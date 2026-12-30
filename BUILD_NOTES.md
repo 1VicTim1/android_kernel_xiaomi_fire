@@ -314,3 +314,17 @@ Test ten USB plug cycles with screen on and off, compare charger interrupt
 counts and timestamps against battery_status, then check both orientations,
 OTG, suspend/resume and ADB. Verify current limits with independent hardware.
 The build checks do not establish device performance or USB reliability.
+
+## CPU frequency transition overhead
+
+Under fire.lock, reuse the immediately preceding VPROC read when entering
+fire_buck_set. The next step still resamples the rail after writes.
+No OPP, settling delay, voltage verification or thermal change.
+
+Compiled fire_cpufreq.o with Clang 19 against the ROM config. Host PMIC
+simulation compared all three segments, four tracking combinations,
+16 x 16 initial cluster steps and 16 targets for either cluster. In 98,304
+cases write order, PLL settings and requested delays matched. Read calls
+fell from 1,013,276 to 909,108 with instantaneous mock readback. This is
+not an on-device latency measurement. Check for regulator errors and
+compare CPU frequency traces, temperature and frame deadlines on hardware.
