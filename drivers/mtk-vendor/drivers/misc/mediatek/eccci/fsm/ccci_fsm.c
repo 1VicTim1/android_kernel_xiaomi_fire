@@ -1451,7 +1451,9 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	struct ccci_fsm_command *cmd)
 {
 	int ret;
-	unsigned int hs2_wait_ms = 0;
+	static const unsigned int samples_ms[] = { 100, 250, 500, 1000, 5000 };
+	unsigned int sample = 0;
+	ktime_t hs1_sent = 0;
 	int count = 0, user_exit = 0, hs1_got = 0, hs2_got = 0;
 	struct ccci_fsm_event *event = NULL;
 	struct ccci_fsm_event  *next = NULL;
@@ -1545,6 +1547,8 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 				CCCI_NORMAL_LOG(0, FSM, "send runtime data %d\n", ret);
 				if (ret)
 					goto fail;
+				hs1_sent = ktime_get();
+				sample = 0;
 				spin_lock_irqsave(&ctl->event_lock, flags);
 			} else if (event->event_id == CCCI_EVENT_HS2) {
 				hs2_got = 1;
@@ -1562,12 +1566,14 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		}
 		if (hs2_got)
 			goto success;
-		if (hs1_got) {
-			/* Keep this bounded even while filesystem traffic resets count. */
-			hs2_wait_ms += EVENT_POLL_INTEVAL;
-			if (hs2_wait_ms == 1000 || hs2_wait_ms == 5000) {
+		if (hs1_got && sample < ARRAY_SIZE(samples_ms)) {
+			unsigned int elapsed = ktime_ms_delta(ktime_get(), hs1_sent);
+
+			if (elapsed >= samples_ms[sample]) {
 				md1_log_boot_voltage("waiting for HS2");
-				ccif_check_hs2(hs2_wait_ms);
+				if (samples_ms[sample] >= 1000)
+					ccif_check_hs2(elapsed);
+				sample++;
 			}
 		}
 		/* defeatured for now, just enlarge BOOT_TIMEOUT */

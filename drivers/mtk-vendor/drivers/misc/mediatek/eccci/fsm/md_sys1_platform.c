@@ -1728,11 +1728,24 @@ void md1_log_boot_voltage(const char *stage)
 
 	for (i = 0; i < ARRAY_SIZE(md_reg_table); i++) {
 		struct regulator *reg = md_reg_table[i].reg_ref;
+		struct regmap *map;
+		unsigned int addr, mask, raw;
+		int target_uv = -ENODATA;
 
 		if (IS_ERR_OR_NULL(reg) || strcmp(md_reg_table[i].reg_name, "md-vmodem"))
 			continue;
-		CCCI_NORMAL_LOG(0, TAG, "MD1 boot %s VMODEM=%d uV enabled=%d\n",
-				stage, regulator_get_voltage(reg), regulator_is_enabled(reg));
+		/* Compare the programmed selector with the PMIC status register.
+		 * A sleep-state override need not change the programmed value.
+		 */
+		map = regulator_get_regmap(reg);
+		if (!IS_ERR_OR_NULL(map) &&
+		    !regulator_get_hardware_vsel_register(reg, &addr, &mask) &&
+		    mask && !regmap_read(map, addr, &raw))
+			target_uv = regulator_list_voltage(reg, (raw & mask) >> __ffs(mask));
+
+		CCCI_NORMAL_LOG(0, TAG,
+			"MD1 boot %s VMODEM=%d uV enabled=%d programmed_uV=%d\n",
+			stage, regulator_get_voltage(reg), regulator_is_enabled(reg), target_uv);
 		break;
 	}
 }
