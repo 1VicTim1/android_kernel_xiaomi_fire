@@ -56,8 +56,27 @@ uclamp nodes, GPU boost and DRAM. All individual actions, timeouts and
 idle defaults are unchanged. init.cgroup.rc selects schedutil on both
 clusters, matching the kernel config. This build has no sugov_ext.
 
-After rebuilding vendor, check actual writable nodes and Power HAL errors.
-The kernel uses a DVFSRC stub, so no DRAM increase can be inferred from
-the requested floor. Compare app launch time, SystemUI FrameTimeline and
-frequency traces over repeated taps and a ten-minute run, recording
-thermal status and checking that floors return to idle after boosts expire.
+## Experimental 6.12 video and gaming configuration
+
+Pair fire-vdec-fpsgo-17.0 with the kernel branch fire-vdec-6.12-wip.
+Use kernel/fire_defconfig and rebuild both boot and vendor. The 6.12
+configuration builds FPSGO V3 in. Do not load a 6.6 fpsgo.ko. The V1
+decoder requires the userspace VCU service. Protected video is unsupported.
+
+Lineage libperfmgr handles the standard AIDL Power HAL modes. The separate
+MediaTek HIDL stub does not provide proprietary gaming policy. This setup
+does not add another IPower service or enable new ADPF sessions.
+The Fire DVFSRC devfreq driver accepts a minimum in Hz. Its screen-on
+vote may already request the highest DRAM step. Check actual frequencies
+before attributing any improvement to a hint.
+
+Run python3 tools/check-fire-power.py to simulate overlapping modes.
+Run bash tools/check-fire-game.sh on an ADB host. Wait five seconds,
+launch a recognized game, then return home after 15 seconds. Compare the
+two Power HAL dumps and sampled floors. GAME requests 25 percent minimum
+utilization for top-app. GAME_LOADING requests 50 percent, CPU floors
+of 1500/1710 MHz and GED index 22 for up to three seconds. LAUNCH may
+temporarily override these values. Verify release after all votes expire.
+Missing dump entries or inaccessible nodes require investigation. Compare
+FrameTimeline, thermal status and battery drain over identical 10-minute
+runs. The profile simulation cannot measure frame times or verify writes.
