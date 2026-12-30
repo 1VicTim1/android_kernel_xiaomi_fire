@@ -23,8 +23,9 @@ struct fire_husb311 {
 	struct typec_port *port;
 	struct typec_partner *partner;
 	struct delayed_work poll_work;
-	int last_cc;
-	int last_pwr;
+	enum typec_orientation orientation;
+	enum typec_role role;
+	bool initialized;
 };
 
 static void fire_husb311_update(struct fire_husb311 *chip)
@@ -45,12 +46,6 @@ static void fire_husb311_update(struct fire_husb311 *chip)
 	if (cc < 0 || pwr < 0)
 		return;
 
-	if (cc == chip->last_cc && pwr == chip->last_pwr)
-		return;
-
-	chip->last_cc = cc;
-	chip->last_pwr = pwr;
-
 	cc1 = cc & TCPC_CC_STATUS_CC1_MASK;
 	cc2 = (cc & TCPC_CC_STATUS_CC2_MASK) >> TCPC_CC_STATUS_CC2_SHIFT;
 
@@ -67,9 +62,25 @@ static void fire_husb311_update(struct fire_husb311 *chip)
 		data_role = TYPEC_HOST;
 	}
 
-	typec_set_orientation(chip->port, orient);
-	typec_set_pwr_role(chip->port, pwr_role);
-	typec_set_data_role(chip->port, data_role);
+	/*
+	 * Unattached DRP toggling alternates CC_STATUS 0x20/0x30.
+	 * typec_set_orientation() emits a uevent even for the same value.
+	 */
+	if (chip->initialized && chip->orientation == orient &&
+	    chip->role == pwr_role && !!chip->partner == attached)
+		return;
+
+	if (!chip->initialized || chip->orientation != orient) {
+		if (typec_set_orientation(chip->port, orient))
+			return;
+		chip->orientation = orient;
+	}
+	if (!chip->initialized || chip->role != pwr_role) {
+		typec_set_pwr_role(chip->port, pwr_role);
+		typec_set_data_role(chip->port, data_role);
+		chip->role = pwr_role;
+	}
+	chip->initialized = true;
 
 	if (attached && !chip->partner) {
 		struct typec_partner_desc desc = {
@@ -77,6 +88,12 @@ static void fire_husb311_update(struct fire_husb311 *chip)
 				     TYPEC_ACCESSORY_AUDIO : TYPEC_ACCESSORY_NONE,
 		};
 		chip->partner = typec_register_partner(chip->port, &desc);
+		if (IS_ERR(chip->partner)) {
+			dev_warn_ratelimited(&chip->client->dev, "partner registration: %ld\n",
+					     PTR_ERR(chip->partner));
+			chip->partner = NULL;
+			return;
+		}
 	} else if (!attached && chip->partner) {
 		typec_unregister_partner(chip->partner);
 		chip->partner = NULL;
@@ -108,8 +125,6 @@ static int fire_husb311_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	chip->client = client;
-	chip->last_cc = -1;
-	chip->last_pwr = -1;
 	i2c_set_clientdata(client, chip);
 
 	cap.type = TYPEC_PORT_DRP;
