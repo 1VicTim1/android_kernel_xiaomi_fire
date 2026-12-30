@@ -458,13 +458,11 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 		dev->iommu_domain_swtich = 0;
 	mtk_v4l2_debug(0, "iommu_domain_swtich: %d", dev->iommu_domain_swtich);
 #if IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU)
-	if (VCU_FPTR(vcu_get_plat_device)) {
-		dev->vcu_plat_dev = VCU_FPTR(vcu_get_plat_device)(dev->plat_dev);
-		if (dev->vcu_plat_dev == NULL) {
-			mtk_v4l2_err("[VCU] vcu device in not ready");
-			return -EPROBE_DEFER;
-		}
-	}
+	if (!VCU_FPTR(vcu_get_plat_device))
+		return -EPROBE_DEFER;
+	dev->vcu_plat_dev = VCU_FPTR(vcu_get_plat_device)(dev->plat_dev);
+	if (!dev->vcu_plat_dev)
+		return -EPROBE_DEFER;
 #endif
 
 	ret = of_property_read_string(pdev->dev.of_node, "mediatek,platform", &dev->platform);
@@ -728,7 +726,9 @@ static int mtk_vcodec_dec_probe(struct platform_device *pdev)
 		dev->power_in_vcp = 0;
 #endif
 
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 	mtk_vcodec_dec_smi_pwr_ctrl_register(dev);
+#endif
 
 	ret = vdec_if_dev_ctx_init(dev);
 	if (ret) {
@@ -810,7 +810,9 @@ static void mtk_vcodec_dec_remove(struct platform_device *pdev)
 		video_unregister_device(dev->vfd_dec);
 
 	v4l2_device_unregister(&dev->v4l2_dev);
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 	mtk_vcodec_dec_smi_pwr_ctrl_unregister(dev);
+#endif
 	mtk_vcodec_release_dec_pm(dev);
 
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)

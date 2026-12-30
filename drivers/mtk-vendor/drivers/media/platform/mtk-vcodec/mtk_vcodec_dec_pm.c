@@ -704,6 +704,7 @@ void mtk_vcodec_dec_clock_off(struct mtk_vcodec_pm *pm, unsigned int hw_id)
 #endif
 }
 
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
 static int mtk_vdec_smi_pwr_ctrl(struct mtk_vcodec_dev *dev,
 	enum mtk_smi_pwr_ctrl_type type, enum mtk_vdec_hw_id hw_id)
 {
@@ -813,6 +814,7 @@ void mtk_vcodec_dec_smi_pwr_ctrl_unregister(struct mtk_vcodec_dev *dev)
 	if (dev->vdec_hw_ipm == VCODEC_IPM_V2)
 		mtk_smi_dbg_unregister_pwr_ctrl_cb(&vdec_lat_pwr_ctrl);
 }
+#endif
 
 #ifdef VDEC_DEBUG_DUMP
 static void mtk_vdec_dump_addr_reg(

@@ -7,6 +7,11 @@
 #ifndef MTK_VCU_H
 #define MTK_VCU_H
 
+/* Protected video requires the trusted heap, IOMMU and secure CMDQ together. */
+#define MTK_VCU_HAS_SVP (IS_BUILTIN(CONFIG_MTK_GZ_TZ_SYSTEM) && \
+			 IS_BUILTIN(CONFIG_MTK_ENABLE_GENIEZONE) && \
+			 IS_BUILTIN(CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM))
+
 #include <aee.h>
 #include <linux/fdtable.h>
 #include <linux/platform_device.h>

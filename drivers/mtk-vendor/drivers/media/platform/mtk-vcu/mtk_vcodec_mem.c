@@ -8,6 +8,7 @@
 #include <uapi/linux/dma-heap.h>
 #include "mtk_heap.h"
 #include "mtk_vcodec_mem.h"
+#include "mtk_vcu.h"
 
 #define vcu_mem_dbg_log(fmt, arg...) do { \
 		if (vcu_queue->enable_vcu_dbg_log) \
@@ -272,6 +273,9 @@ void *mtk_vcu_get_sec_handle(struct mtk_vcu_queue *vcu_queue,
 	unsigned int handles;
 	struct dma_heap *dma_heap;
 	uint32_t sec_handle;
+
+	if (!MTK_VCU_HAS_SVP)
+		return ERR_PTR(-EOPNOTSUPP);
 
 	mutex_lock(&vcu_queue->mmap_lock);
 	handles = vcu_queue->num_sec_handles;

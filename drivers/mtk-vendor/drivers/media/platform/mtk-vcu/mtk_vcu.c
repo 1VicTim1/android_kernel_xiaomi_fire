@@ -951,7 +951,7 @@ static void vcu_set_gce_cmd(struct cmdq_pkt *pkt,
 			__func__, addr, data, mask);
 	break;
 	case CMD_SEC_WRITE:
-		if (vcu_check_reg_base(vcu, addr, 4) == 0) {
+		if (MTK_VCU_HAS_SVP && vcu_check_reg_base(vcu, addr, 4) == 0) {
 			cmdq_sec_pkt_write_reg(pkt,
 				addr,
 				data,
@@ -1208,7 +1208,7 @@ static void vcu_gce_flush_callback(struct cmdq_cb_data data)
 				buff->cmdq_buff.core_id, &vcu->flags[i]);
 
 			//TODO: ask CMDQ owner add mtee param
-			if (buff->cmdq_buff.secure != 0)
+			if (MTK_VCU_HAS_SVP && buff->cmdq_buff.secure != 0)
 				cmdq_sec_mbox_switch_normal(vcu->clt_venc_sec[0]);
 
 			vcu->cbf.enc_unlock(vcu->gce_info[j].v4l2_ctx,
@@ -1219,7 +1219,7 @@ static void vcu_gce_flush_callback(struct cmdq_cb_data data)
 				if (vcu->clt_venc[core_id] != NULL)
 					cmdq_mbox_disable(vcu->clt_venc[core_id]->chan);
 			} else {
-				if (vcu->clt_venc_sec[0] != NULL)
+				if (MTK_VCU_HAS_SVP && vcu->clt_venc_sec[0] != NULL)
 					cmdq_sec_mbox_disable(vcu->clt_venc_sec[0]->chan);
 				if (vcu->clt_venc[1] != NULL)
 					cmdq_mbox_disable(vcu->clt_venc[1]->chan);
@@ -1333,6 +1333,13 @@ static int vcu_gce_cmd_flush(struct mtk_vcu *vcu,
 		return -EINVAL;
 	}
 
+	/* Refuse the entire packet before queueing any normal commands. */
+	if (!MTK_VCU_HAS_SVP && (buff.cmdq_buff.secure ||
+	    memchr(cmds->cmd, CMD_SEC_WRITE, min_t(size_t, cmds->cmd_cnt, sizeof(cmds->cmd))))) {
+		mutex_unlock(&vcu->gce_cmds_mutex[codec_type]);
+		return -EOPNOTSUPP;
+	}
+
 	buff.cmdq_buff.cmds_user_ptr = (u64)(unsigned long)cmds;
 	core_id = buff.cmdq_buff.core_id;
 
@@ -1350,11 +1357,11 @@ static int vcu_gce_cmd_flush(struct mtk_vcu *vcu,
 		vcu->clt_venc[core_id];
 
 	if (buff.cmdq_buff.codec_type == VCU_VENC) {
-		if (buff.cmdq_buff.secure != 0)
+		if (MTK_VCU_HAS_SVP && buff.cmdq_buff.secure != 0)
 			cl = vcu->clt_venc_sec[0];
 	}
 
-	if (cl == NULL) {
+	if (IS_ERR_OR_NULL(cl)) {
 		pr_info("[VCU] %s gce thread is null id %d type %d\n",
 			__func__, core_id,
 			buff.cmdq_buff.codec_type);
@@ -1416,7 +1423,7 @@ static int vcu_gce_cmd_flush(struct mtk_vcu *vcu,
 				if (vcu->clt_venc[core_id] != NULL)
 					cmdq_mbox_enable(vcu->clt_venc[core_id]->chan);
 			} else {
-				if (vcu->clt_venc_sec[0] != NULL)
+				if (MTK_VCU_HAS_SVP && vcu->clt_venc_sec[0] != NULL)
 					cmdq_sec_mbox_enable(vcu->clt_venc_sec[0]->chan);
 				if (vcu->clt_venc[1] != NULL)
 					cmdq_mbox_enable(vcu->clt_venc[1]->chan);
@@ -1454,7 +1461,7 @@ static int vcu_gce_cmd_flush(struct mtk_vcu *vcu,
 
 
 	if (buff.cmdq_buff.codec_type == VCU_VENC) {
-		if (buff.cmdq_buff.secure != 0) {
+		if (MTK_VCU_HAS_SVP && buff.cmdq_buff.secure != 0) {
 			const u64 dapc_engine =
 				(1LL << CMDQ_SEC_VENC_BSDMA) |
 				(1LL << CMDQ_SEC_VENC_CUR_LUMA) |
@@ -1539,7 +1546,7 @@ static int vcu_gce_cmd_flush(struct mtk_vcu *vcu,
 	}
 
 	pr_debug("%s %d buff.cmdq_buff.secure %d", __func__, __LINE__, buff.cmdq_buff.secure);
-	if (buff.cmdq_buff.codec_type == VCU_VENC &&
+	if (MTK_VCU_HAS_SVP && buff.cmdq_buff.codec_type == VCU_VENC &&
 		buff.cmdq_buff.secure != 0) {
 		for (i = 0; i < cmds->cmd_cnt; i++) {
 			if (cmds->cmd[i]  == CMD_MEM_MV &&
@@ -1853,9 +1860,9 @@ struct platform_device *vcu_get_plat_device(struct platform_device *pdev)
 	}
 
 	vcu_pdev = of_find_device_by_node(vcu_node);
+	of_node_put(vcu_node);
 	if (WARN_ON(vcu_pdev == NULL) == true) {
 		dev_info(dev, "[VCU] vcu pdev failed\n");
-		of_node_put(vcu_node);
 		return NULL;
 	}
 
@@ -2487,6 +2494,10 @@ static long mtk_vcu_allocation(
 	struct mtk_vcu *vcu_dev;
 	unsigned char *user_data_addr = NULL;
 	struct mem_obj mem_buff_data;
+
+	if (!MTK_VCU_HAS_SVP && (cmd == VCU_SECURE_HANDLE_ALLOCATION ||
+	    cmd == VCU_SECURE_BUFFER_ALLOCATION))
+		return -EOPNOTSUPP;
 
 	user_data_addr = (unsigned char *)arg;
 	ret = (long)copy_from_user(&mem_buff_data, user_data_addr,
@@ -3287,7 +3298,7 @@ static int mtk_vcu_probe(struct platform_device *pdev)
 	for (i = 0; i < vcu->gce_th_num[VCU_VENC]; i++)
 		vcu->clt_venc[i] = cmdq_mbox_create(dev, i + vcu->gce_th_num[VCU_VDEC]);
 
-	if (vcu->gce_th_num[VCU_VENC] > 0)
+	if (MTK_VCU_HAS_SVP && vcu->gce_th_num[VCU_VENC] > 0)
 		vcu->clt_venc_sec[0] =
 			cmdq_mbox_create(dev, vcu->gce_th_num[VCU_VDEC] + vcu->gce_th_num[VCU_VENC]);
 
