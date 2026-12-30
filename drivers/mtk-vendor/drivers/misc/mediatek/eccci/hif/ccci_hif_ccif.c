@@ -921,6 +921,12 @@ static void *ccif_hif_fill_rt_header(unsigned char hif_id, int packet_size,
 	struct ccci_header ccci_h_bk;
 	struct md_ccif_ctrl *ccif_ctrl = ccci_ccif_ctrl;
 
+	if (!ccif_ctrl || !ccif_ctrl->ccif_sram_layout ||
+	    packet_size < sizeof(struct ccci_header) ||
+	    packet_size > sizeof(struct ccci_header) + sizeof(struct ap_query_md_feature) ||
+	    offsetof(struct ccif_sram_layout, up_header) + packet_size > ccif_ctrl->sram_size)
+		return NULL;
+
 	ccci_h =
 		(struct ccci_header *)&ccif_ctrl->ccif_sram_layout->up_header;
 	/*header */
@@ -937,6 +943,11 @@ static void *ccif_hif_fill_rt_header(unsigned char hif_id, int packet_size,
 	ccci_h_bk.data[1] = ccif_read32(&ccci_h->data[1], 0);
 	*((u32 *)&ccci_h_bk + 2) = ccif_read32((u32 *) ccci_h + 2, 0);
 	ccci_h_bk.reserved = ccif_read32(&ccci_h->reserved, 0);
+	if (ccci_h_bk.data[0] || ccci_h_bk.data[1] != packet_size ||
+	    ccci_h_bk.channel != tx_ch || ccci_h_bk.reserved != MD_INIT_CHK_ID) {
+		CCCI_ERROR_LOG(0, TAG, "HS1 SRAM header mismatch\n");
+		return NULL;
+	}
 	ccci_md_add_log_history(&ccif_ctrl->traffic_info, OUT,
 		(int)txqno, &ccci_h_bk, 0);
 

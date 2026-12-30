@@ -43,7 +43,7 @@
 
 #include "ccci_debug.h"
 #include "hif/ccci_hif_cldma.h"
-//#include "hif/ccci_hif_ccif.h"
+#include "hif/ccif_hif_reg.h"
 #include "modem_sys.h"
 #include "ccci_fsm_sys.h"
 
@@ -576,8 +576,13 @@ static int md_cd_send_runtime_data_v2(struct ccci_modem *md,
 	unsigned int tx_ch, unsigned int txqno, int skb_from_pool)
 {
 	int packet_size;
-	struct ap_query_md_feature *ap_rt_data = NULL;
-	struct ap_query_md_feature_v2_1 *ap_rt_data_v2_1 = NULL;
+	union {
+		struct ap_query_md_feature v2;
+		struct ap_query_md_feature_v2_1 v21;
+		u32 words[sizeof(struct ap_query_md_feature) / sizeof(u32)];
+	} payload = {};
+	u32 *sram;
+	unsigned int i, len;
 	int ret;
 
 	if (md->runtime_version < AP_MD_HS_V2) {
@@ -587,36 +592,35 @@ static int md_cd_send_runtime_data_v2(struct ccci_modem *md,
 		return -CCCI_ERR_CCIF_INVALID_RUNTIME_LEN;
 	}
 
+	/* CCIF SRAM uses word accesses. Build packed feature bits in RAM
+	 * so the compiler cannot emit byte RMWs on the device window.
+	 */
+	BUILD_BUG_ON(sizeof(payload.v21) > sizeof(payload.words));
+	BUILD_BUG_ON(sizeof(payload.v2) % sizeof(u32));
+	BUILD_BUG_ON(sizeof(payload.v21) % sizeof(u32));
 	if (md->multi_md_mpu_support) {
-		packet_size = sizeof(struct ap_query_md_feature_v2_1) +
-			sizeof(struct ccci_header);
-
-		ap_rt_data_v2_1 = (struct ap_query_md_feature_v2_1 *)
-			ccci_hif_fill_rt_header(CCIF_HIF_ID, packet_size,
-			tx_ch, txqno);
-		if (!ap_rt_data_v2_1) {
-			CCCI_ERROR_LOG(0, TAG, "rt header v2 NULL!\n");
-			return -1;
-		}
-
-		memset_io(ap_rt_data_v2_1, 0,
-			sizeof(struct ap_query_md_feature_v2_1));
-		config_ap_runtime_data_v2_1(md, ap_rt_data_v2_1);
-		dump_runtime_data_v2_1(md, ap_rt_data_v2_1);
+		len = sizeof(payload.v21);
+		config_ap_runtime_data_v2_1(md, &payload.v21);
+		dump_runtime_data_v2_1(md, &payload.v21);
 	} else {
-		/* infactly, 6292 should not be this else condition */
-		packet_size = sizeof(struct ap_query_md_feature) +
-			sizeof(struct ccci_header);
-		ap_rt_data = (struct ap_query_md_feature *)
-			ccci_hif_fill_rt_header(CCIF_HIF_ID, packet_size,
-			tx_ch, txqno);
-		if (!ap_rt_data) {
-			CCCI_ERROR_LOG(0, TAG, "rt header NULL!\n");
-			return -1;
+		len = sizeof(payload.v2);
+		config_ap_runtime_data_v2(md, &payload.v2);
+		dump_runtime_data_v2(md, &payload.v2);
+	}
+
+	packet_size = len + sizeof(struct ccci_header);
+	sram = ccci_hif_fill_rt_header(CCIF_HIF_ID, packet_size, tx_ch, txqno);
+	if (!sram)
+		return -EIO;
+	for (i = 0; i < len / sizeof(u32); i++)
+		ccif_write32(sram + i, 0, payload.words[i]);
+
+	/* Complete and verify the handshake before notifying the modem. */
+	for (i = 0; i < len / sizeof(u32); i++) {
+		if (ccif_read32(sram + i, 0) != payload.words[i]) {
+			CCCI_ERROR_LOG(0, TAG, "HS1 SRAM mismatch at word %u\n", i);
+			return -EIO;
 		}
-		memset_io(ap_rt_data, 0, sizeof(struct ap_query_md_feature));
-		config_ap_runtime_data_v2(md, ap_rt_data);
-		dump_runtime_data_v2(md, ap_rt_data);
 	}
 
 	if (md->hw_info->plat_val->md_gen < 6297)
