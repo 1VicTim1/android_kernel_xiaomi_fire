@@ -4,7 +4,7 @@
  *
  * The bootloader starts the MT6358 coulomb counter; read its latched
  * instant current and charge counter the way the vendor mt6358-gauge
- * driver does (RG_FGADC_*, R_FG 5 mOhm, CAR_TUNE 1.00).
+ * driver does, using the board gauge calibration.
  */
 
 #include <linux/bitfield.h>
@@ -29,8 +29,40 @@
 /* vendor units: current LSB 381470e-5 x 0.1 mA, charge LSB 108507e-3 */
 #define UNIT_FGCURRENT		381470
 #define UNIT_FGCAR		108507
-/* the units are for a 10 mOhm sense resistor; fire has 5 mOhm */
-#define FIRE_RFG_SCALE		2
+/* The PMIC units are specified for a 10 milliohm sense resistor. */
+#define FG_REFERENCE_MOHM	10
+
+static u32 fire_rfg_mohm;
+static u32 fire_car_percent;
+
+/* Called under fire_gauge_lock. Keep the legacy defaults for older DTs. */
+static void fire_gauge_calibrate(void)
+{
+	struct device_node *np;
+	u32 value;
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6358-gauge");
+	fire_rfg_mohm = 5;
+	fire_car_percent = 100;
+	if (np) {
+		if (!of_property_read_u32(np, "r-fg-value", &value) &&
+		    (value == 5 || value == 10))
+			fire_rfg_mohm = value;
+		if (!of_property_read_u32(np, "car-tune-value", &value) &&
+		    value >= 50 && value <= 150)
+			fire_car_percent = value;
+		of_node_put(np);
+	}
+	pr_info("fire-gauge: R_FG=%u mOhm CAR_TUNE=%u%%\n",
+		fire_rfg_mohm, fire_car_percent);
+}
+
+static int fire_gauge_scale(int raw, int unit, int divisor)
+{
+	s64 scaled = (s64)raw * unit * FG_REFERENCE_MOHM * fire_car_percent;
+
+	return div_s64(scaled, divisor * fire_rfg_mohm * 100);
+}
 
 static struct regmap *fire_gauge_map;
 static DEFINE_MUTEX(fire_gauge_lock);
@@ -74,7 +106,6 @@ int fire_gauge_read(int *ma, int *car_01mah)
 {
 	struct regmap *map = fire_gauge_regmap();
 	unsigned int cur, lo, hi;
-	s64 car;
 	s32 raw;
 	int ret;
 
@@ -82,6 +113,8 @@ int fire_gauge_read(int *ma, int *car_01mah)
 		return -ENODEV;
 
 	mutex_lock(&fire_gauge_lock);
+	if (!fire_rfg_mohm)
+		fire_gauge_calibrate();
 	ret = regmap_write(map, RG_FGADC_CON1, FG_SW_READ_PRE);
 	ret = ret ?: fire_gauge_poll(map, true);
 	ret = ret ?: regmap_read(map, RG_FGADC_CUR_CON0, &cur);
@@ -95,13 +128,17 @@ int fire_gauge_read(int *ma, int *car_01mah)
 	if (ret)
 		return ret;
 
-	*ma = div_s64((s64)(s16)cur * UNIT_FGCURRENT * FIRE_RFG_SCALE,
-		      100000 * 10);
+	/* MT6358 uses complemented magnitudes, including negative zero. */
+	raw = cur & 0xffff;
+	if (raw & BIT(15))
+		raw -= 0xffff;
+	*ma = fire_gauge_scale(raw, UNIT_FGCURRENT, 1000000);
 
-	/* 21-bit two's complement, bits 31:11 of CAR_CON1:CAR_CON0 */
-	raw = (s32)((hi << 16 | lo) & 0xfffff800) >> 11;
-	car = (s64)raw * UNIT_FGCAR * FIRE_RFG_SCALE;
-	*car_01mah = div_s64(car, 100000);
+	/* CAR sign is bit 31 and the 20-bit magnitude occupies bits 30:11. */
+	raw = ((hi << 16) | lo) >> 11;
+	if (raw & BIT(20))
+		raw -= 0x1fffff;
+	*car_01mah = fire_gauge_scale(raw, UNIT_FGCAR, 100000);
 	return 0;
 }
 

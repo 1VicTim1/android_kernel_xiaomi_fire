@@ -8,7 +8,7 @@ jobs=${JOBS:-$(nproc)}
 case "${1:-image}" in
     check) targets=(drivers/spi/spi-mt65xx.o
                     drivers/char/hw_random/
-                    drivers/mtk-vendor/fire/{fire_charger,fire_battery,fire_husb311}.o
+                    drivers/mtk-vendor/fire/{fire_charger,fire_battery,fire_gauge,fire_husb311}.o
                     drivers/usb/musb/
                     drivers/mtk-vendor/drivers/misc/mediatek/eccci/
                     drivers/mtk-vendor/drivers/input/fingerprint/

@@ -393,3 +393,20 @@ voltage writes or timeout extensions. Check READY, baseband, SIM and data
 registration before concluding that HS2 recovered. The four changed
 CCCI objects compiled and linked relocatably with the paired ROM config.
 Full boot and modem operation still require a handset test.
+
+## MT6358 calibration on the VDEC branch
+
+Paired device tree 9ff1c7bcc contains r-fg-value=10 and
+car-tune-value=100 under mediatek,mt6358-gauge. The single overlay
+contains no override. The old fixed 5 milliohm multiplier doubled the
+reported current and charge delta relative to that DT. Use DT calibration
+for both, with the old defaults for missing data. The 6.6.58 module
+mt6358_battery.ko uses complemented negative current and CAR magnitudes.
+No charge voltage, current limit or PMIC programming change.
+
+Verified the ARM64 gauge object with the ROM config. A host UBSan check
+covered 16-bit samples and 21-bit counters at 5/10 milliohms and
+50/100/150 percent. Confirm the live fire-gauge calibration log and
+compare signed battery current_now with changes in charge_counter over
+a steady ten-minute interval. The physical shunt still needs confirmation.
+USB input current includes system load and is not battery current.
