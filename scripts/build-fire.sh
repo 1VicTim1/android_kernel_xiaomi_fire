@@ -7,6 +7,8 @@ out=$(realpath -m "${FIRE_OUT:-$root/../out-fire-6.12}")
 jobs=${JOBS:-$(nproc)}
 case "${1:-image}" in
     check) targets=(drivers/spi/spi-mt65xx.o
+                    drivers/mtk-vendor/drivers/gpu/drm/panel/
+                    drivers/mtk-vendor/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.o
                     drivers/char/hw_random/
                     drivers/mtk-vendor/fire/{fire_charger,fire_battery,fire_gauge,fire_husb311}.o
                     drivers/usb/musb/

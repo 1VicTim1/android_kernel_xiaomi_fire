@@ -5,6 +5,24 @@ set -eu
 adb shell sh <<'ANDROID'
 echo "Kernel $(uname -r)"
 echo "Boot complete: $(getprop sys.boot_completed)"
+echo 'Display and suspend history (pstore may belong to an older kernel)'
+wake='ramoops|pstore: Registered|fire-panel|fire-pm:|PM: (suspend|resume|failed)|dpm_run_callback|musb.*(timeout|fail|error)|mtk_dsi.*(timeout|fail|error)'
+for path in /proc/device-tree/reserved-memory/*/compatible; do
+    if [ -r "$path" ] && grep -aq ramoops "$path"; then echo "ramoops DT: $path"; fi
+done
+for path in /sys/power/suspend_stats/* /sys/power/pm_wakeup_irq /sys/power/wakeup_count; do
+    if [ -r "$path" ]; then echo "$path=$(cat "$path")"; fi
+done
+for path in /sys/fs/pstore/console-ramoops* /sys/fs/pstore/dmesg-ramoops*; do
+    [ -r "$path" ] || continue
+    echo "$path"
+    grep -aiE "Linux version|$wake" "$path" | tail -100
+done
+if dmesg >/dev/null 2>&1; then
+    dmesg | grep -iE "$wake" | tail -100
+else
+    logcat -b kernel -d -v threadtime | grep -iE "$wake" | tail -100
+fi
 if [ -r /proc/config.gz ]; then
     zcat /proc/config.gz | grep -E '^CONFIG_(HW_RANDOM_FIRE_SEC|FIRE_CHARGER|FIRE_TOUCHSCREEN_FT8720|MTK_FINGERPRINT_SUPPORT|GOODIX_FINGERPRINT|FPC_FINGERPRINT|FIRE_MTK_SOUND|SND_SOC_MT6358|NXP_NFC_PN8XT|FIRE_MTK_CCCI|MTK_NET_CCMNI|FIRE_MTK_CONN|CFG80211|USB_INVENTRA_DMA|MUSB_PIO_ONLY|SWIOTLB|FIRE_MTK_VDEC|VIDEO_MEDIATEK_VCU|MTK_FPSGO_V3)='
 fi
@@ -55,6 +73,11 @@ if [ "$(getprop ro.bootmode)" = recovery ] || [ -n "$(getprop ro.twrp.version)" 
     done
     exit 0
 fi
+echo 'Android wake state and recent display requests'
+dumpsys -t 3 power | grep -E 'mWakefulness=|mLast(Wake|Sleep)Time=|mIsPowered=|mPlugType=|Display Power:' | head -20
+logcat -d -b system -b events -v threadtime |
+    grep -iE 'screen_toggled|power_screen_state|PowerManagerService.*(waking up|sleep|powered)|DisplayPowerController.*(doze|screen state)|BatteryService.*plug' |
+    tail -60
 echo 'Audio and NFC'
 cat /proc/asound/cards /proc/asound/pcm
 ls -l /dev/nq-nci

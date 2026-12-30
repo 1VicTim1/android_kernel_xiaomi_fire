@@ -420,3 +420,47 @@ compiled and linked relocatably against the ROM config. Check the active
 bracketed type in /sys/class/power_supply/usb/usb_type on a computer,
 wall supply and after disconnect. Unknown remains valid when the charger
 cannot complete BC1.2. No D+/D- switch or input limit changes.
+
+## Black screen after disconnect during DOZE
+
+BLACK_SCREEN.zip identifies 7ffd25f0dcfe. At 21:54:16.598 Android
+recorded unplug and a wake request. It reported ON 28 ms later. The
+last sensor event followed 2 ms later. No current crash dump was in
+the archive. A framework ON event cannot establish panel or kernel
+health. The previous build ID is unavailable in this local history.
+
+* Both M19A panels now return the original DSI error without turning
+  the backlight on or notifying touch of successful initialization.
+  Rollback clears the sticky error, leaves prepared false, and respects
+  proximity and gesture bias retention. The DSI host releases power
+  acquired by preconfig on panel preparation failure.
+* The shared backlight code identifies LM3697 by DT compatibility,
+  including the fourth entry on 0B. Register transfers make at most
+  three attempts each. A failed read cannot become an 8-bit register
+  value. A failed restore keeps the saved state for the next worker.
+  Brightness work is gated while blanked. No continuous retry loop.
+* SYV690 now hands off the USB wake hold after power supply notification.
+  A post-suspend timer cannot replace the indefinite plugged-in hold.
+  These are fixes to observable code paths, not proof of the lockup cause.
+
+Validated with the device 9ff1c7bcc fire_defconfig and olddefconfig.
+Both panel drivers, mtk_dsi and fire_charger compiled and linked with
+ld.lld -r. Existing mtk_dsi warnings about shift precedence and unused
+variables remain. Host fault injection with mocked GPIO/DSI/I2C covered
+all gesture/proximity combinations, failure followed by successful init,
+duplicate calls, transient and persistent I/O errors, a partial KTD
+restore, and queued brightness while blanked. No full boot image or
+hardware run here.
+
+Test with the paired vendor already installed and the updated boot kernel.
+Check uname -r first. Compare wake with the power key while USB stays
+connected and unplug after a similar 30–35 minutes in DOZE. Check touch,
+brightness changes, gestures and proximity after a call. On an ADB host
+run bash scripts/fire-hw-report.sh > fire-wake.txt 2>&1. If possible use
+a previously authorized wireless ADB session to capture logs across unplug.
+Compare fire-pm, PM suspend entry/exit, fire-panel and Android screen events.
+The PM notifier also runs on aborted suspend. A DSI doze switch can skip
+panel prepare. A missing USB session alone does not establish a kernel hang.
+PSTORE_RAM and PSTORE_CONSOLE are enabled. No explicit ramoops node was
+found in the paired base DTB or overlay. Check the live tree and registered
+backend before relying on persistence. No reserved memory was reassigned.

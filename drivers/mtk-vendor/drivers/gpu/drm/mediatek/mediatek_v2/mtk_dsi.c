@@ -5697,9 +5697,13 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 
 	if (dsi->output_en) {
 		if (mtk_dsi_doze_status_change(dsi)) {
+			dev_info(dsi->dev, "fire-panel: DSI doze start %d -> %d\n",
+				 dsi->doze_enabled, new_doze_state);
 			mtk_dsi_pre_cmd(dsi, crtc);
 			mtk_output_en_doze_switch(dsi);
 			mtk_dsi_post_cmd(dsi, crtc);
+			dev_info(dsi->dev, "fire-panel: DSI doze end state=%d\n",
+				 dsi->doze_enabled);
 		} else
 			DDPINFO("dsi is initialized\n");
 		goto out;
@@ -5859,6 +5863,7 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 	dsi->pending_switch = false;
 	dsi->output_en = true;
 	dsi->doze_enabled = new_doze_state;
+	dev_info(dsi->dev, "fire-panel: DSI output on doze=%d\n", new_doze_state);
 
 out:
 	mtk_vidle_force_power_ctrl_by_cpu(false);

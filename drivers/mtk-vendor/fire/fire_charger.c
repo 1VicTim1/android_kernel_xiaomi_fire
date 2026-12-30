@@ -159,10 +159,15 @@ static void fire_chg_update(void)
 	if (!st.online || st.chrg_stat || st.faults)
 		fire_chg.retries = 0;
 
+	if (cable)
+		pr_info("fire-pm: USB online=%d boottime_ms=%lld notify start\n",
+			st.online, ktime_to_ms(ktime_get_boottime()));
 	if (usb_changed)
 		fire_chg_notify("usb");
 	if (changed)
 		fire_chg_notify("battery");
+	if (cable)
+		pr_info("fire-pm: USB online=%d notify complete\n", st.online);
 
 	/*
 	 * power_supply_changed() takes its own wake reference before
@@ -224,7 +229,12 @@ static int fire_chg_request_irq(struct i2c_client *client)
 static int fire_chg_pm_notify(struct notifier_block *nb, unsigned long ev,
 			      void *unused)
 {
+	if (ev == PM_SUSPEND_PREPARE)
+		pr_info_ratelimited("fire-pm: suspend prepare boottime_ms=%lld\n",
+				    ktime_to_ms(ktime_get_boottime()));
 	if (ev == PM_POST_SUSPEND) {
+		pr_info_ratelimited("fire-pm: post suspend boottime_ms=%lld wake_irq=%u\n",
+				    ktime_to_ms(ktime_get_boottime()), pm_wakeup_irq());
 		/* A timed wake must not expire the plugged-in wake hold. */
 		mutex_lock(&fire_chg_lock);
 		if (!fire_chg.st.online)

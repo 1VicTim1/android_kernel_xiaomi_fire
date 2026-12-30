@@ -302,7 +302,8 @@ static void lcm_power_down(struct lcm *ctx)
 	 */
 	prox = fire_fts_flag(&fts_4n_proximity_status);
 	gest = fire_fts_flag(&fts_4n_gesture_status);
-	pr_err("fire-panel: proximity %d gesture %d\n", prox, gest);
+	dev_info(ctx->dev, "fire-panel: down start prox=%d gesture=%d error=%d\n",
+		 prox, gest, ctx->error);
 
 	/* Do not send more DCS commands after a failed initialization. */
 	if (!prox && !ctx->error) {
@@ -329,6 +330,7 @@ static void lcm_power_down(struct lcm *ctx)
 
 	ctx->error = 0;
 	ctx->prepared = false;
+	dev_info(ctx->dev, "fire-panel: down complete\n");
 }
 
 static int lcm_unprepare(struct drm_panel *panel)
@@ -345,10 +347,10 @@ static int lcm_prepare(struct drm_panel *panel)
 	struct lcm *ctx = panel_to_lcm(panel);
 	int ret;
 
-	pr_err("fire-panel prepare (prepared=%d)\n", ctx->prepared);
 	if (ctx->prepared)
 		return 0;
 
+	dev_info(ctx->dev, "fire-panel: prepare start\n");
 	gpiod_set_value(ctx->reset_gpio, 0);
 	usleep_range(3000, 3100);
 	gpiod_set_value(ctx->biasp_gpio, 1);
@@ -374,6 +376,7 @@ static int lcm_prepare(struct drm_panel *panel)
 
 	ctx->prepared = true;
 	mtk_panel_tch_rst(panel);
+	dev_info(ctx->dev, "fire-panel: prepare complete backlight=%d\n", ret);
 
 	return 0;
 }
