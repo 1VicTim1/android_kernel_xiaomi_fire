@@ -1180,9 +1180,13 @@ void musb_ep_restart(struct musb *musb, struct musb_request *req)
 		txstate(musb, req);
 	} else {
 		csr = musb_readw(epio, MUSB_RXCSR);
-		csr |= MUSB_RXCSR_FLUSHFIFO | MUSB_RXCSR_P_WZC_BITS;
-		musb_writew(epio, MUSB_RXCSR, csr);
-		musb_writew(epio, MUSB_RXCSR, csr);
+		/* Do not flush a packet already ACKed to the host. Defer
+		 * completion until outside the gadget queue call.
+		 */
+		if (csr & MUSB_RXCSR_RXPKTRDY) {
+			musb->rx_kick |= BIT(req->epnum);
+			mod_delayed_work(system_wq, &musb->irq_work, 0);
+		}
 	}
 }
 

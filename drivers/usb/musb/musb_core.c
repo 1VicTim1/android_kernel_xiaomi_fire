@@ -2082,6 +2082,29 @@ static void musb_irq_work(struct work_struct *data)
 		return;
 	}
 
+	/* Service OUT packets that arrived before the request was queued.
+	 * Recheck the endpoint under the controller lock after runtime resume.
+	 */
+	{
+		unsigned long flags;
+		u16 pending;
+
+		spin_lock_irqsave(&musb->lock, flags);
+		pending = musb->rx_kick;
+		musb->rx_kick = 0;
+		while (pending && !is_host_active(musb)) {
+			u8 ep = __ffs(pending);
+			struct musb_hw_ep *hw = &musb->endpoints[ep];
+
+			pending &= ~BIT(ep);
+			musb_ep_select(musb->mregs, ep);
+			if (musb_readw(hw->regs, MUSB_RXCSR) & MUSB_RXCSR_RXPKTRDY) {
+				musb_g_rx(musb, ep);
+			}
+		}
+		spin_unlock_irqrestore(&musb->lock, flags);
+	}
+
 	musb_pm_runtime_check_session(musb);
 
 	if (musb_get_state(musb) != musb->xceiv_old_state) {

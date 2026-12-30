@@ -285,6 +285,7 @@ struct musb {
 
 	irqreturn_t		(*isr)(int, void *);
 	struct delayed_work	irq_work;
+	u16			rx_kick;
 	struct delayed_work	deassert_reset_work;
 	struct delayed_work	finish_resume_work;
 	struct delayed_work	gadget_work;
