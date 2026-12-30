@@ -298,3 +298,15 @@ config MACH_MT6768
 	def_bool y
 
 endmenu
+
+config FIRE_MTK_VDEC
+	bool "Experimental Fire MT6768 VCU and V1 decoder"
+	depends on FIRE_MTK_VENDOR_DRM && VIDEO_DEV && V4L2_MEM2MEM_DEV
+	depends on VIDEOBUF2_DMA_CONTIG && VIDEOBUF2_DMA_SG && DMABUF_HEAPS
+	depends on DEVICE_MODULES_MTK_IOMMU && MTK_CMDQ_MBOX_EXT
+	help
+	  For compile testing only. Secure CMDQ and SMI integration is
+	  incomplete. Leave off for bootable images.
+
+config VIDEO_MEDIATEK_VCU
+	def_bool FIRE_MTK_VDEC

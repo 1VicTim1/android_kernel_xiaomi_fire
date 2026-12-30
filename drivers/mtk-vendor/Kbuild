@@ -38,3 +38,4 @@ obj-y += drivers/misc/mediatek/cam_cal/
 obj-y += drivers/misc/mediatek/flashlight/
 obj-y += drivers/misc/mediatek/lens/
 obj-y += sound/soc/mediatek/common/
+obj-$(CONFIG_FIRE_MTK_VDEC) += drivers/media/platform/mtk-vcu/ drivers/media/platform/mtk-vcodec/
