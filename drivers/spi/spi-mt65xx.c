@@ -479,7 +479,7 @@ static void mtk_spi_set_cs(struct spi_device *spi, bool enable)
 	}
 }
 
-static bool fire_fts_cs;
+static bool fire_fts_cs = true;
 module_param(fire_fts_cs, bool, 0444);
 MODULE_PARM_DESC(fire_fts_cs, "Initialize unset Fire FTS CS setup like MTK 6.6");
 

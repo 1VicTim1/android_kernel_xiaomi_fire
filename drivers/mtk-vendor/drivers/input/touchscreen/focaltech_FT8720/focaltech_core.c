@@ -94,7 +94,7 @@ struct notifier_block fts_psenable_nb;
 * Global variable or extern global variabls/functions
 *****************************************************************************/
 struct fts_ts_data *fts_data;
-bool fts_fire_spi66;
+bool fts_fire_spi66 = true;
 module_param_named(spi66, fts_fire_spi66, bool, 0444);
 MODULE_PARM_DESC(spi66, "Use fixed mode 0 and DT frequency for Fire FT8725");
 int tp_sensor_flag;
@@ -2778,7 +2778,7 @@ static int fts_ts_probe(struct spi_device *spi)
         return ret;
     }
 
-    dev_info(&spi->dev, "fire-fts: mode %u, %u Hz, calibration %s\n",
+    dev_info(&spi->dev, "fire-fts: vic66 mode %u, %u Hz, calibration %s\n",
              (unsigned int)spi->mode, spi->max_speed_hz,
              fts_fire_spi66 ? "off" : "on");
 
