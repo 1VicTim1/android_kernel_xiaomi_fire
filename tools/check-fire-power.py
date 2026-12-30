@@ -42,4 +42,10 @@ assert select("TAUclampMin", game, 3000) == "25"
 assert select("TAUclampMin", []) == "0"
 for node in ("CPULittleMinFreq", "CPUBigMinFreq", "GPUBoostOpp", "DRAMMinFreq"):
     assert select(node, game, 3000) == select(node, [])
-print(f"OK: {len(nodes)} nodes, {len(actions)} hints, game overlap and release")
+assert nodes["CPULittleMinFreq"]["Values"][0] == "1700000"
+for mode in ("LAUNCH", "DISPLAY_CHANGE"):
+    assert select("CPULittleMinFreq", [mode]) == "1700000"
+assert select("CPULittleMinFreq", game) == "1500000"
+assert nodes["CPUBigMinFreq"]["Values"][0] == "2000000"
+assert "1800000" in nodes["CPUBigMinFreq"]["Values"]
+print(f"OK: {len(nodes)} nodes, {len(actions)} hints, MT6768 floors, game overlap and release")
