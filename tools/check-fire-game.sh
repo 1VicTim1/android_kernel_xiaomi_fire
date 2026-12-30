@@ -4,6 +4,8 @@ set -eu
 adb shell sh <<'ANDROID'
 uname -r
 echo "Power HAL init=$(getprop vendor.powerhal.init)"
+echo "MTKPower=$(getprop init.svc.vendor.fire-mtkpower) GAME=$(getprop vendor.fire.fpsgo)"
+lshal 2>/dev/null | grep -E "IMtkPerf|IMtkPower" || true
 ls -lZ /proc/perfmgr/perf_ioctl /sys/kernel/fpsgo/composer/control_hwui
 power_snapshot() {
     dumpsys -t 3 android.hardware.power.IPower/default 2>&1 |
@@ -33,6 +35,7 @@ while [ "$i" -lt 30 ]; do
         "$(sample /sys/class/devfreq/mtk-dvfsrc-devfreq/min_freq)" \
         "$(sample "$fps/common/fpsgo_enable")" "$(sample "$fps/composer/control_hwui")" \
         "$(sample "$fps/composer/is_fpsgo_boosting")"
+    echo "game=$(getprop vendor.fire.fpsgo) fpsgo_control=$(sample "$fps/composer/fpsgo_control")"
     i=$((i + 1))
     sleep 1
 done

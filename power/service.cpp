@@ -8,6 +8,9 @@
 
 #include <android-base/logging.h>
 #include <hidl/HidlTransportSupport.h>
+#include <android-base/properties.h>
+#include <thread>
+#include <unistd.h>
 
 #include "FirePower.h"
 #include "MtkPerf.h"
@@ -24,6 +27,24 @@ using vendor::mediatek::hardware::mtkpower::V1_2::IMtkPower;
 
 using vendor::mediatek::hardware::mtkpower::implementation::MtkPerf;
 using vendor::mediatek::hardware::mtkpower::implementation::MtkPower;
+
+// Lineage owns Android GAME mode. Request just the FPSGO composer gate,
+// leaving CPU, GPU and thermal policy to their existing owners.
+static void followGameMode() {
+    constexpr char property[] = "vendor.fire.fpsgo";
+    constexpr int fpsgoControl = 0x02004300; // Fire powercontable.xml
+    for (;;) {
+        android::base::WaitForProperty(property, "1");
+        int args[] = {fpsgoControl, 1};
+        const int handle = libpowerhal_LockAcq(args, 0, 2, getpid(), 0, 0);
+        LOG(INFO) << "GAME FPSGO acquire=" << handle;
+        android::base::WaitForProperty(property, "0");
+        if (handle > 0) {
+            const int result = libpowerhal_LockRel(handle);
+            LOG(INFO) << "GAME FPSGO release=" << result;
+        }
+    }
+}
 
 int main() {
     configureRpcThreadpool(1, true /*callerWillJoin*/);
@@ -44,6 +65,7 @@ int main() {
         return 1;
     }
 
+    std::thread(followGameMode).detach();
     joinRpcThreadpool();
 
     return 0;  // should never get here

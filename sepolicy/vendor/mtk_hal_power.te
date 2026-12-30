@@ -1,1 +1,2 @@
 binder_call(mtk_hal_power, hal_power_default)
+get_prop(mtk_hal_power, vendor_fire_fpsgo_prop)

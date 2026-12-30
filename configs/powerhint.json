@@ -130,6 +130,14 @@
       "AllowFailure": true
     },
     {
+      "Name": "FireGame",
+      "Path": "vendor.fire.fpsgo",
+      "Type": "Property",
+      "Values": ["0", "1"],
+      "DefaultIndex": 0,
+      "ResetOnInit": true
+    },
+    {
       "Name": "PowerHALAudioState",
       "Path": "vendor.powerhal.audio",
       "Values": [
@@ -288,6 +296,12 @@
       "Node": "GPUBoostOpp",
       "Duration": 0,
       "Value": "13"
+    },
+    {
+      "PowerHint": "GAME",
+      "Node": "FireGame",
+      "Duration": 0,
+      "Value": "1"
     },
     {
       "PowerHint": "GAME",

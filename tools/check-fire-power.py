@@ -15,7 +15,7 @@ for n in nodes.values():
     default = n.get("DefaultIndex", len(values) - 1)
     assert 0 <= default < len(values)
     if n.get("Type") == "Property":
-        assert values[default] == ""
+        assert values[default] == ("0" if n["Name"] == "FireGame" else "")
     else:
         assert all(values)
 for a in cfg["Actions"]:
@@ -33,7 +33,9 @@ def select(node, active, elapsed=0):
     return values[min(live, default=nodes[node].get("DefaultIndex", len(values) - 1))]
 
 
-assert actions["GAME"] == {"TAUclampMin": ("25", 0)}
+assert actions["GAME"] == {"TAUclampMin": ("25", 0), "FireGame": ("1", 0)}
+assert select("FireGame", ["GAME"], 60000) == "1"
+assert select("FireGame", ["GAME_LOADING"]) == select("FireGame", []) == "0"
 assert all(0 < ms <= 3000 for _, ms in actions["GAME_LOADING"].values())
 game = ["GAME", "GAME_LOADING"]
 assert select("TAUclampMin", game) == "50"

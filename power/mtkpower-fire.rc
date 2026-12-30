@@ -2,3 +2,12 @@ service vendor.fire-mtkpower /vendor/bin/hw/vendor.mediatek.hardware.mtkpower@1.
     class hal
     user system
     group system readproc
+
+on property:init.svc.vendor.power-hal-aidl=restarting
+    setprop vendor.fire.fpsgo 0
+
+on property:init.svc.vendor.power-hal-aidl=stopped
+    setprop vendor.fire.fpsgo 0
+
+on property:init.svc.zygote=restarting
+    setprop vendor.fire.fpsgo 0
