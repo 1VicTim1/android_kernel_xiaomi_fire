@@ -21,7 +21,7 @@ if [ "$(getprop ro.bootmode)" = recovery ] || [ -n "$(getprop ro.twrp.version)" 
     for log in /sys/fs/pstore/console-ramoops* /sys/fs/pstore/dmesg-ramoops*; do
         [ -r "$log" ] || continue
         echo "$log"
-        grep -aiE 'Linux version|fire-fts|fire-touch|fts-rate using|goodix|fpc1542|vibr|pn557|nq-nci|asoc|mt6358|ccmni|fire-md1|ccci.*(fail|error)' "$log" | tail -180
+        grep -aiE 'Linux version|fire-fts|fire-touch|fts-rate using|goodix|fpc1542|vibr|pn557|nq-nci|asoc|mt6358|ccmni|fire-md1|ccci.*(fail|error|HS1|HS2|MD1 boot|md_state change)' "$log" | tail -180
     done
     exit 0
 fi
@@ -29,6 +29,15 @@ echo 'Audio and NFC'
 cat /proc/asound/cards /proc/asound/pcm
 ls -l /dev/nq-nci
 dumpsys nfc | grep -iE 'mState=|mIsNfcEnabled|mIsHalBound' | head -10
+echo 'MD1 boot and hardware events'
+getprop vendor.mtk.md1.status
+service check android.hardware.radio.data.IRadioData/slot1
+service check phone
+# The brief warning log below omits informational boot diagnostics.
+pattern='ccci.*(HS1|HS2|MD1 boot|md_state change|md-vmodem)|fire_vibrator|leds/vibrator|leds vibrator|pn8xt_nfc_pwr|nfc_dev_ioctl|NfccReset'
+if ! dmesg 2>/dev/null | grep -iE "$pattern"; then
+    logcat -b kernel -d -v brief | grep -iE "$pattern" || echo 'Kernel events unavailable'
+fi
 echo 'Mobile data and Wi-Fi'
 getprop gsm.sim.state
 getprop gsm.network.type

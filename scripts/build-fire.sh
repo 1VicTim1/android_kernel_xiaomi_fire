@@ -7,6 +7,8 @@ out=$(realpath -m "${FIRE_OUT:-$root/../out-fire-6.12}")
 jobs=${JOBS:-$(nproc)}
 case "${1:-image}" in
     check) targets=(drivers/spi/spi-mt65xx.o
+                    drivers/usb/musb/
+                    drivers/mtk-vendor/drivers/misc/mediatek/eccci/
                     drivers/mtk-vendor/drivers/input/fingerprint/
                     drivers/mtk-vendor/fire/fire_vibrator.o
                     drivers/mtk-vendor/drivers/input/touchscreen/focaltech_FT8720/
