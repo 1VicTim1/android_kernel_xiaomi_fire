@@ -1127,7 +1127,11 @@ static void fts_fire_boot_firmware(struct fts_upgrade *upg, bool unblank);
 
 static void fts_fwres_work(struct work_struct *work)
 {
-    struct fts_ts_data *ts = container_of(work, struct fts_ts_data, fwres_work);
+    fts_fire_restore_fw(container_of(work, struct fts_ts_data, fwres_work));
+}
+
+void fts_fire_restore_fw(struct fts_ts_data *ts)
+{
     int ret;
 
     /*

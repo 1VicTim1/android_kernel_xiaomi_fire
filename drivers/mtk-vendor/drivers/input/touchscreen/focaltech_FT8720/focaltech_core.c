@@ -94,6 +94,7 @@ struct notifier_block fts_psenable_nb;
 * Global variable or extern global variabls/functions
 *****************************************************************************/
 struct fts_ts_data *fts_data;
+static bool fts_probed;
 bool fts_fire_spi66 = true;
 module_param_named(spi66, fts_fire_spi66, bool, 0444);
 MODULE_PARM_DESC(spi66, "Use fixed mode 0 and DT frequency for Fire FT8725");
@@ -861,7 +862,7 @@ static int fts_read_parse_touchdata(struct fts_ts_data *ts_data, u8 *touch_buf)
         return TOUCH_IGNORE;
 
     /*gesture*/
-    if (ts_data->suspended && ts_data->gesture_support) {
+    if (ts_data->suspended && ts_data->gesture_armed) {
         ret = fts_read_reg(FTS_REG_GESTURE_EN, &gesture_en);
         if ((ret >= 0) && (gesture_en == ENABLE))
             return TOUCH_GESTURE;
@@ -1065,7 +1066,7 @@ static irqreturn_t fts_irq_handler(int irq, void *data)
 #if defined(CONFIG_PM) && FTS_PATCH_COMERR_PM
     int ret = 0;
 
-    if ((ts_data->suspended) && (ts_data->pm_suspend)) {
+    if (smp_load_acquire(&ts_data->pm_suspend)) {
         ret = wait_for_completion_timeout(
                   &ts_data->pm_completion,
                   msecs_to_jiffies(FTS_TIMEOUT_COMERR_PM));
@@ -1081,6 +1082,9 @@ static irqreturn_t fts_irq_handler(int irq, void *data)
     }
 #endif
 
+    if (fts_fire_near() || (READ_ONCE(ts_data->suspended) &&
+        !READ_ONCE(ts_data->gesture_armed)))
+        return IRQ_HANDLED;
     ts_data->intr_jiffies = jiffies;
     fts_prc_queue_work(ts_data);
     fts_irq_read_report(ts_data);
@@ -1690,6 +1694,101 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
     return 0;
 }
 
+/* The display can remain powered in DOZE. Serialize firmware changes with
+ * unblank on fts_wq. The Android display thread only updates the request.
+ */
+enum fire_display { FIRE_NORMAL, FIRE_DOZE, FIRE_NEAR };
+static enum fire_display fire_display;
+static struct kobject *fire_touchpanel;
+static DEFINE_MUTEX(fire_touch_lock);
+static struct fts_ts_data *fire_touch;
+static bool fire_dt2w;
+
+bool fts_fire_near(void)
+{
+    return READ_ONCE(fire_display) == FIRE_NEAR;
+}
+
+static void fire_doze_work(struct work_struct *work)
+{
+    struct fts_ts_data *ts = container_of(work, struct fts_ts_data, doze_work);
+
+    if (READ_ONCE(ts->panel_off) || READ_ONCE(ts->pm_suspend))
+        return;
+
+    if (READ_ONCE(fire_display) == FIRE_DOZE && READ_ONCE(ts->gesture_support)) {
+        if (!ts->suspended) {
+            fts_ts_suspend(ts->dev);
+            ts->doze_owned = ts->suspended;
+        }
+    } else if (ts->doze_owned) {
+        ts->doze_owned = false;
+        fts_fire_restore_fw(ts);
+        fts_ts_resume(ts->dev);
+    }
+}
+
+static ssize_t double_tap_show(struct kobject *k, struct kobj_attribute *a, char *buf)
+{
+    return sysfs_emit(buf, "%u\n", READ_ONCE(fire_dt2w));
+}
+
+static ssize_t double_tap_store(struct kobject *k, struct kobj_attribute *a,
+                                const char *buf, size_t count)
+{
+    bool enable;
+    int ret = kstrtobool(buf, &enable);
+
+    if (ret)
+        return ret;
+    mutex_lock(&fire_touch_lock);
+    WRITE_ONCE(fire_dt2w, enable);
+    if (fire_touch) {
+        WRITE_ONCE(fire_touch->gesture_support, enable);
+        queue_work(fire_touch->ts_workqueue, &fire_touch->doze_work);
+    }
+    mutex_unlock(&fire_touch_lock);
+    return count;
+}
+
+static ssize_t display_state_store(struct kobject *k, struct kobj_attribute *a,
+                                   const char *buf, size_t count)
+{
+    unsigned int state;
+
+    if (kstrtouint(buf, 10, &state) || state > FIRE_NEAR)
+        return -EINVAL;
+    mutex_lock(&fire_touch_lock);
+    WRITE_ONCE(fire_display, state);
+    if (fire_touch)
+        queue_work(fire_touch->ts_workqueue, &fire_touch->doze_work);
+    mutex_unlock(&fire_touch_lock);
+    return count;
+}
+
+static ssize_t wake_status_show(struct kobject *k, struct kobj_attribute *a, char *buf)
+{
+    struct fts_ts_data *ts;
+    ssize_t ret;
+
+    mutex_lock(&fire_touch_lock);
+    ts = fire_touch;
+    ret = sysfs_emit(buf, "ready=%d display=%u off=%d suspended=%d armed=%d irq_wake=%d\n",
+                     !!ts, fire_display, ts && READ_ONCE(ts->panel_off),
+                     ts && READ_ONCE(ts->suspended), ts && READ_ONCE(ts->gesture_armed),
+                     ts && READ_ONCE(ts->irq_enable_wake));
+    mutex_unlock(&fire_touch_lock);
+    return ret;
+}
+
+static struct kobj_attribute double_tap_attr = __ATTR_RW(double_tap);
+static struct kobj_attribute display_state_attr = __ATTR_WO(display_state);
+static struct kobj_attribute wake_status_attr = __ATTR_RO(wake_status);
+static struct attribute *fire_touch_attrs[] = {
+    &double_tap_attr.attr, &display_state_attr.attr, &wake_status_attr.attr, NULL
+};
+static const struct attribute_group fire_touch_group = { .attrs = fire_touch_attrs };
+
 static void fts_suspend_work(struct work_struct *work)
 {
     struct fts_ts_data *ts_data = container_of(work, struct fts_ts_data,
@@ -1731,6 +1830,7 @@ static void fts_resume_work(struct work_struct *work)
                                   resume_work);
 
     fts_ts_resume(ts_data->dev);
+    queue_work(ts_data->ts_workqueue, &ts_data->doze_work);
 }
 
 #if 1
@@ -1753,6 +1853,7 @@ static int fb_notifier_callback(struct notifier_block *self,
          * driver did with fts_fwresume_work() + fts_resume().
          */
         if (event == MTK_DISP_EVENT_BLANK) {
+            WRITE_ONCE(fts_data->panel_off, false);
             /* The proximity path retains the panel and live touch FW. */
             if (!READ_ONCE(fts_4n_proximity_status))
                 fts_fwresume_work();
@@ -1761,6 +1862,9 @@ static int fb_notifier_callback(struct notifier_block *self,
         break;
     case MTK_DISP_BLANK_POWERDOWN:
         if (event == MTK_DISP_EARLY_EVENT_BLANK) {
+            WRITE_ONCE(fts_data->panel_off, true);
+            cancel_work_sync(&fts_data->doze_work);
+            fts_data->doze_owned = false;
             /* Drain both halves of the previous unblank before power-off. */
             cancel_work_sync(&fts_data->fwres_work);
             cancel_work_sync(&fts_data->resume_work);
@@ -2052,6 +2156,7 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 
     if (ts_data->ts_workqueue) {
         INIT_WORK(&ts_data->resume_work, fts_resume_work);
+        INIT_WORK(&ts_data->doze_work, fire_doze_work);
     }
 
     if (ts_data->ts_workqueue) {
@@ -2162,7 +2267,13 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 {
     FTS_FUNC_ENTER();
 
-    cancel_work_sync(&fts_data->resume_work);
+    if (mtk_disp_notifier_unregister(&ts_data->fb_notif))
+        FTS_ERROR("[DISP]Error occurred while unregistering disp notifier.");
+    WRITE_ONCE(ts_data->panel_off, true);
+    cancel_work_sync(&ts_data->fwres_work);
+    cancel_work_sync(&ts_data->resume_work);
+    cancel_work_sync(&ts_data->doze_work);
+    fts_enable_irq_wake(false);
     fts_point_report_check_exit(ts_data);
     fts_release_apk_debug_channel(ts_data);
     fts_remove_sysfs(ts_data);
@@ -2179,6 +2290,7 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
     fts_gesture_exit(ts_data);
 
     free_irq(ts_data->irq, ts_data);
+    device_init_wakeup(&ts_data->input_dev->dev, 0);
 
     fts_bus_exit(ts_data);
 
@@ -2189,21 +2301,6 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 
     if (ts_data->ts_workqueue)
         destroy_workqueue(ts_data->ts_workqueue);
-
-#if 1
-    if (mtk_disp_notifier_unregister(&ts_data->fb_notif))
-        FTS_ERROR("[DISP]Error occurred while unregistering disp notifier.");
-#elif defined(CONFIG_DRM)
-#if defined(CONFIG_DRM_PANEL)
-    if (active_panel)
-        drm_panel_notifier_unregister(active_panel, &ts_data->fb_notif);
-#else
-    if (msm_drm_unregister_client(&ts_data->fb_notif))
-        FTS_ERROR("[DRM]Error occurred while unregistering fb_notifier.\n");
-#endif
-#elif defined(CONFIG_HAS_EARLYSUSPEND)
-    unregister_early_suspend(&ts_data->early_suspend);
-#endif
 
     if (gpio_is_valid(ts_data->pdata->reset_gpio))
         gpio_free(ts_data->pdata->reset_gpio);
@@ -2218,32 +2315,25 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
     kfree_safe(ts_data->touch_buf);
     kfree_safe(ts_data->pdata);
     kfree_safe(ts_data);
-    device_init_wakeup(&ts_data->input_dev->dev, 0);
 
     FTS_FUNC_EXIT();
 
     return 0;
 }
 
-void fts_enable_irq_wake(bool enable)
+int fts_enable_irq_wake(bool enable)
 {
-	struct irq_desc *desc;
-    struct fts_ts_data *ts_data = fts_data;
+    struct fts_ts_data *ts = fts_data;
+    int ret;
 
-	if (enable) {
-		if (!ts_data->irq_enable_wake) {
-			enable_irq_wake(ts_data->irq);
-			ts_data->irq_enable_wake = true;
-		}
-	} else {
-		if (ts_data->irq_enable_wake) {
-			disable_irq_wake(ts_data->irq);
-			ts_data->irq_enable_wake = false;
-		}
-	}
-
-	desc = irq_to_desc(ts_data->irq);
-	FTS_INFO("enable=%d, desc->depth=%d\n", enable, desc->depth);
+    if (ts->irq_enable_wake == enable)
+        return 0;
+    ret = irq_set_irq_wake(ts->irq, enable);
+    if (ret)
+        dev_err(ts->dev, "irq wake=%d failed: %d\n", enable, ret);
+    else
+        WRITE_ONCE(ts->irq_enable_wake, enable);
+    return ret;
 }
 
 static int fts_ts_suspend(struct device *dev)
@@ -2252,7 +2342,7 @@ static int fts_ts_suspend(struct device *dev)
     struct fts_ts_data *ts_data = fts_data;
 
     pr_err("fire-touch suspend (suspended=%d)\n", ts_data->suspended);
-    WRITE_ONCE(fts_4n_gesture_status, !!ts_data->gesture_support);
+
 
     FTS_FUNC_ENTER();
     if (ts_data->suspended) {
@@ -2296,9 +2386,19 @@ static int fts_ts_suspend(struct device *dev)
     }
 #endif
 
-    if (ts_data->gesture_support) {
-        fts_gesture_suspend(ts_data);
-    } else {
+    if (READ_ONCE(ts_data->gesture_support) && !fts_fire_near()) {
+        disable_irq(ts_data->irq);
+        ret = fts_gesture_suspend(ts_data);
+        if (!ret) {
+            WRITE_ONCE(ts_data->gesture_armed, true);
+            WRITE_ONCE(ts_data->suspended, true);
+        } else {
+            FTS_ERROR("DT2W arm failed: %d", ret);
+        }
+        enable_irq(ts_data->irq);
+    }
+    WRITE_ONCE(fts_4n_gesture_status, ts_data->gesture_armed);
+    if (!ts_data->gesture_armed) {
 
         FTS_INFO("make TP enter into sleep mode");
         ret = fts_write_reg(FTS_REG_POWER_MODE, FTS_REG_POWER_MODE_SLEEP);
@@ -2333,7 +2433,10 @@ static int fts_ts_resume(struct device *dev)
         return 0;
     }
 
-    ts_data->suspended = false;
+    WRITE_ONCE(ts_data->suspended, false);
+    WRITE_ONCE(fts_4n_gesture_status, false);
+    if (ts_data->irq_enable_wake)
+        fts_enable_irq_wake(false);
     fts_release_all_finger();
 
     if (!ts_data->ic_info.is_incell) {
@@ -2368,8 +2471,9 @@ static int fts_ts_resume(struct device *dev)
     }
 #endif
 
-    if (ts_data->gesture_support) {
+    if (ts_data->gesture_armed) {
         fts_gesture_resume(ts_data);
+        WRITE_ONCE(ts_data->gesture_armed, false);
     }
 
 #ifdef CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE
@@ -2397,8 +2501,11 @@ static int fts_pm_suspend(struct device *dev)
     struct fts_ts_data *ts_data = dev_get_drvdata(dev);
 
     FTS_INFO("system enters into pm_suspend");
-    ts_data->pm_suspend = true;
+    if (!ts_data || !READ_ONCE(fts_probed))
+        return 0;
+    flush_work(&ts_data->doze_work);
     reinit_completion(&ts_data->pm_completion);
+    smp_store_release(&ts_data->pm_suspend, true);
     return 0;
 }
 
@@ -2407,8 +2514,11 @@ static int fts_pm_resume(struct device *dev)
     struct fts_ts_data *ts_data = dev_get_drvdata(dev);
 
     FTS_INFO("system resumes from pm_suspend");
-    ts_data->pm_suspend = false;
-    complete(&ts_data->pm_completion);
+    if (!ts_data || !READ_ONCE(fts_probed))
+        return 0;
+    smp_store_release(&ts_data->pm_suspend, false);
+    complete_all(&ts_data->pm_completion);
+    queue_work(ts_data->ts_workqueue, &ts_data->doze_work);
     return 0;
 }
 
@@ -2716,7 +2826,7 @@ int fts_register_psenable_callback(void)
  */
 #define FTS_LATE_PROBE_DELAY	(5 * HZ)
 static struct delayed_work fts_late_probe_work;
-static bool fts_probed;
+
 
 #define FTS_LATE_PROBE_RETRIES	14
 #define FTS_LATE_PROBE_RETRY	(10 * HZ)
@@ -2743,7 +2853,12 @@ static void fts_ts_late_probe(struct work_struct *work)
         kfree_safe(ts_data);
         return;
     }
-    fts_probed = true;
+    mutex_lock(&fire_touch_lock);
+    fire_touch = ts_data;
+    WRITE_ONCE(ts_data->gesture_support, fire_dt2w);
+    queue_work(ts_data->ts_workqueue, &ts_data->doze_work);
+    mutex_unlock(&fire_touch_lock);
+    WRITE_ONCE(fts_probed, true);
 
     ret = fts_register_psenable_callback();
     if (ret) {
@@ -2805,8 +2920,13 @@ static int fts_ts_probe(struct spi_device *spi)
 static void fts_ts_remove(struct spi_device *spi)
 {
     cancel_delayed_work_sync(&fts_late_probe_work);
-    if (fts_probed)
+    if (fts_probed) {
+        WRITE_ONCE(fts_probed, false);
+        mutex_lock(&fire_touch_lock);
+        fire_touch = NULL;
+        mutex_unlock(&fire_touch_lock);
         fts_ts_remove_entry(spi_get_drvdata(spi));
+    }
 }
 
 static const struct spi_device_id fts_ts_id[] = {
@@ -2840,8 +2960,14 @@ static int __init fts_ts_init(void)
     fts_proximity_init();
 #endif
     FTS_FUNC_ENTER();
+    fire_touchpanel = kobject_create_and_add("touchpanel", NULL);
+    if (fire_touchpanel && sysfs_create_group(fire_touchpanel, &fire_touch_group)) {
+        kobject_put(fire_touchpanel);
+        fire_touchpanel = NULL;
+    }
     ret = spi_register_driver(&fts_ts_driver);
     if ( ret != 0 ) {
+        kobject_put(fire_touchpanel);
         FTS_ERROR("Focaltech touch screen driver init failed!");
     }
     FTS_FUNC_EXIT();
@@ -2850,6 +2976,7 @@ static int __init fts_ts_init(void)
 
 static void __exit fts_ts_exit(void)
 {
+    kobject_put(fire_touchpanel);
     spi_unregister_driver(&fts_ts_driver);
 }
 

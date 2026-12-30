@@ -220,6 +220,10 @@ struct fts_ts_data {
     int fts_proximity_suspend_flag;
     u8 edge_mode;
     bool irq_enable_wake;
+    bool gesture_armed;
+    bool panel_off;
+    bool doze_owned;
+    struct work_struct doze_work;
 
     bool gesture_support;   /* gesture enable or disable, default: disable */
     u8 gesture_bmode;       /*gesture buffer mode*/
@@ -363,7 +367,9 @@ int fts_ex_mode_recovery(struct fts_ts_data *ts_data);
 void fts_irq_disable(void);
 void fts_irq_enable(void);
 extern int fts_proc_node_init(void);
-extern void fts_enable_irq_wake(bool enable);
+int fts_enable_irq_wake(bool enable);
+bool fts_fire_near(void);
+void fts_fire_restore_fw(struct fts_ts_data *ts);
 #if FTS_PSENSOR_ENABLE
 int fts_proximity_init(void);
 int fts_proximity_exit(void);

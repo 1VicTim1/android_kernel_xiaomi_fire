@@ -300,7 +300,10 @@ static void fts_gesture_report(struct input_dev *input_dev, int gesture_id)
         break;
     }
     /* report event key */
-    if (gesture != -1) {
+    if (gesture != -1 && !fts_fire_near() && READ_ONCE(fts_data->gesture_armed) &&
+        READ_ONCE(fts_data->gesture_support)) {
+        if (gesture == KEY_GESTURE_DOUBLECLICK)
+            pm_wakeup_event(&input_dev->dev, 1000);
         FTS_DEBUG("Gesture Code=%d", gesture);
         input_report_key(input_dev, gesture, 1);
         input_sync(input_dev);
@@ -391,7 +394,7 @@ int fts_gesture_suspend(struct fts_ts_data *ts_data)
     u8 state = 0xFF;
 
     FTS_FUNC_ENTER();
-    fts_enable_irq_wake(true);
+
 
     ret = fts_enter_gesture_fw();
     if (ret < 0) {
@@ -406,20 +409,19 @@ int fts_gesture_suspend(struct fts_ts_data *ts_data)
         fts_write_reg(0xD6, 0xFF);
         fts_write_reg(0xD7, 0xFF);
         fts_write_reg(0xD8, 0xFF);
-        fts_write_reg(FTS_REG_GESTURE_EN, ENABLE);
+        if (fts_write_reg(FTS_REG_GESTURE_EN, ENABLE) < 0)
+            continue;
         msleep(1);
-        fts_read_reg(FTS_REG_GESTURE_EN, &state);
-        if (state == ENABLE)
+        if (fts_read_reg(FTS_REG_GESTURE_EN, &state) >= 0 && state == ENABLE)
             break;
     }
 
     if (i >= 5)
-        FTS_ERROR("make IC enter into gesture(suspend) fail,state:%x", state);
-    else
-        FTS_INFO("Enter into gesture(suspend) successfully");
-
-    FTS_FUNC_EXIT();
-    return 0;
+        return -EIO;
+    ret = fts_enable_irq_wake(true);
+    if (ret)
+        fts_write_reg(FTS_REG_GESTURE_EN, DISABLE);
+    return ret;
 }
 
 int fts_gesture_resume(struct fts_ts_data *ts_data)
