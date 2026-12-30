@@ -482,6 +482,76 @@ static inline void ccci_md_check_rx_seq_num(
 	}
 }
 
+/* Keep only transport metadata. Never copy FS or RPC payloads. */
+struct ccif_boot_packet {
+	u64 time_us;
+	u32 len;
+	int result;
+	u16 seq;
+};
+
+static DEFINE_SPINLOCK(ccif_boot_lock);
+static struct ccif_boot_packet ccif_boot_tail[4][2];
+
+static void ccif_note_boot_packet(const struct ccci_header *hdr, u32 len, int result)
+{
+	struct ccif_boot_packet *tail;
+	unsigned long flags;
+	int index;
+
+	switch (hdr->channel) {
+	case CCCI_FS_RX:
+		index = 0;
+		break;
+	case CCCI_FS_TX:
+		index = 1;
+		break;
+	case CCCI_RPC_RX:
+		index = 2;
+		break;
+	case CCCI_RPC_TX:
+		index = 3;
+		break;
+	default:
+		return;
+	}
+	if (ccci_fsm_get_md_state() != BOOT_WAITING_FOR_HS2)
+		return;
+
+	tail = ccif_boot_tail[index];
+	spin_lock_irqsave(&ccif_boot_lock, flags);
+	tail[0] = tail[1];
+	tail[1].time_us = ktime_to_us(ktime_get());
+	tail[1].seq = hdr->seq_num;
+	tail[1].len = len;
+	tail[1].result = result;
+	spin_unlock_irqrestore(&ccif_boot_lock, flags);
+}
+
+static void ccif_dump_boot_tail(void)
+{
+	static const char * const names[] = { "fs rx", "fs tx", "rpc rx", "rpc tx" };
+	struct ccif_boot_packet snapshot[ARRAY_SIZE(names)][2];
+	unsigned long flags;
+	int i, j;
+
+	spin_lock_irqsave(&ccif_boot_lock, flags);
+	memcpy(snapshot, ccif_boot_tail, sizeof(snapshot));
+	spin_unlock_irqrestore(&ccif_boot_lock, flags);
+
+	for (i = 0; i < ARRAY_SIZE(snapshot); i++) {
+		for (j = 0; j < ARRAY_SIZE(snapshot[i]); j++) {
+			const struct ccif_boot_packet *pkt = &snapshot[i][j];
+
+			if (pkt->time_us)
+				CCCI_NORMAL_LOG(0, TAG,
+					"HS2 %s at_us=%llu seq=%u len=%u result=%d\n",
+					names[i], pkt->time_us, pkt->seq, pkt->len,
+					pkt->result);
+		}
+	}
+}
+
 //atomic_t lb_dl_q;
 /*this function may be called from both workqueue and softirq (NAPI)*/
 static unsigned long rx_data_cnt; //maybe can be phase-out: for mdlogger
@@ -580,6 +650,7 @@ static int ccif_rx_collect(struct md_ccif_queue *queue, int budget,
 		ccci_hdr = *ccci_h;
 
 		ret = ccci_port_recv_skb(queue->hif_id, skb, NORMAL_DATA);
+		ccif_note_boot_packet(&ccci_hdr, pkg_size, ret);
 
 		if (ret >= 0 || ret == -CCCI_ERR_DROP_PACKET) {
 			count++;
@@ -860,6 +931,7 @@ void ccif_check_hs2(unsigned int elapsed_ms)
 	    ccci_fsm_get_md_state() != BOOT_WAITING_FOR_HS2)
 		return;
 
+	ccif_dump_boot_tail();
 	cnt = ctrl->traffic_info.logic_ch_pkt_cnt;
 	CCCI_NORMAL_LOG(0, TAG,
 		"HS2 wait %ums busy=%x rch=%x RX/TX ctl=%lu/%lu rpc=%lu/%lu fs=%lu/%lu\n",
@@ -1084,6 +1156,7 @@ static int md_ccif_op_send_skb(unsigned char hif_id, int qno,
 
 		/* copy skb to ringbuf */
 		ret = ccci_ringbuf_write(queue->ringbuf, skb->data, skb->len);
+		ccif_note_boot_packet(ccci_h, skb->len, ret);
 		if (ret != skb->len)
 			CCCI_ERROR_LOG(0, TAG,
 				"TX:ERR rbf write: ret(%d)!=req(%d)\n",
@@ -1592,6 +1665,9 @@ static int ccif_start(unsigned char hif_id)
 
 	if (ccif_ctrl->ccif_state == HIFCCIF_STATE_PWRON)
 		return 0;
+	spin_lock_irqsave(&ccif_boot_lock, flags);
+	memset(ccif_boot_tail, 0, sizeof(ccif_boot_tail));
+	spin_unlock_irqrestore(&ccif_boot_lock, flags);
 	if (ccif_ctrl->ccif_state == HIFCCIF_STATE_MIN)
 		ccif_late_init(hif_id);
 	if (hif_id != CCIF_HIF_ID)
