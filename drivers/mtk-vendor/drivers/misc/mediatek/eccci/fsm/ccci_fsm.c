@@ -1447,11 +1447,49 @@ static int ccci_md_epon_set(void)
 	return ret;
 }
 
+struct md1_hs1_sample {
+	struct work_struct work;
+	ktime_t sent;
+};
+
+static void md1_sample_early(struct work_struct *work)
+{
+	static const unsigned int deadlines_ms[] = { 5, 10, 20, 50, 100 };
+	struct md1_hs1_sample *sample = container_of(work, struct md1_hs1_sample, work);
+	unsigned int i;
+	char stage[48];
+
+	for (i = 0; i < ARRAY_SIZE(deadlines_ms); i++) {
+		ktime_t due = ktime_add_ms(sample->sent, deadlines_ms[i]);
+		s64 left = ktime_us_delta(due, ktime_get());
+
+		if (left > 0)
+			usleep_range(left, left + 250);
+		if (ccci_fsm_get_md_state() != BOOT_WAITING_FOR_HS2)
+			break;
+		scnprintf(stage, sizeof(stage), "HS1+%lldus target=%ums",
+			  ktime_us_delta(ktime_get(), sample->sent), deadlines_ms[i]);
+		md1_log_boot_voltage(stage);
+	}
+	kfree(sample);
+}
+
+static void md1_sample_start(ktime_t sent)
+{
+	struct md1_hs1_sample *sample = kmalloc(sizeof(*sample), GFP_NOWAIT);
+
+	if (!sample)
+		return;
+	sample->sent = sent;
+	INIT_WORK(&sample->work, md1_sample_early);
+	queue_work(system_unbound_wq, &sample->work);
+}
+
 static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	struct ccci_fsm_command *cmd)
 {
 	int ret;
-	static const unsigned int samples_ms[] = { 100, 250, 500, 1000, 5000 };
+	static const unsigned int samples_ms[] = { 250, 500, 1000, 5000 };
 	unsigned int sample = 0;
 	ktime_t hs1_sent = 0;
 	int count = 0, user_exit = 0, hs1_got = 0, hs2_got = 0;
@@ -1548,6 +1586,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 				if (ret)
 					goto fail;
 				hs1_sent = ktime_get();
+				md1_sample_start(hs1_sent);
 				sample = 0;
 				spin_lock_irqsave(&ctl->event_lock, flags);
 			} else if (event->event_id == CCCI_EVENT_HS2) {

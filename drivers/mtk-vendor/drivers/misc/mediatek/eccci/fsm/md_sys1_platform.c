@@ -4,6 +4,9 @@
  */
 
 #include <linux/delay.h>
+#include <linux/stacktrace.h>
+#include <linux/tracepoint.h>
+#include <linux/workqueue.h>
 #include <linux/platform_device.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
@@ -1722,6 +1725,89 @@ static int md_cd_vcore_config_old (unsigned int hold_req)
 	return ret;
 }
 
+#if IS_ENABLED(CONFIG_TRACEPOINTS) && IS_ENABLED(CONFIG_STACKTRACE)
+/* Built-in regmap tracepoint. Only successful single-register writes. */
+DECLARE_TRACE(regmap_reg_write,
+	      TP_PROTO(struct regmap *map, unsigned int reg, unsigned int val),
+	      TP_ARGS(map, reg, val));
+
+struct md1_vsel_record {
+	u64 time_us;
+	unsigned int selector;
+	unsigned int depth;
+	unsigned long stack[12];
+};
+
+static struct md1_vsel_record md1_writes[8];
+static atomic_t md1_write_count = ATOMIC_INIT(0);
+static unsigned int md1_vsel_addr, md1_vsel_mask;
+static struct regmap *md1_watch_map;
+
+/* Runs under the regmap lock. No logging, allocation or further PMIC I/O. */
+static void md1_record_vsel(void *data, struct regmap *map, unsigned int reg,
+			    unsigned int val)
+{
+	struct md1_vsel_record *entry;
+	unsigned int n;
+
+	if (map != data || reg != md1_vsel_addr)
+		return;
+	n = atomic_fetch_inc(&md1_write_count);
+	if (n >= ARRAY_SIZE(md1_writes))
+		return;
+	entry = &md1_writes[n];
+	entry->time_us = ktime_to_us(ktime_get());
+	entry->selector = (val & md1_vsel_mask) >> __ffs(md1_vsel_mask);
+	entry->depth = stack_trace_save(entry->stack, ARRAY_SIZE(entry->stack), 1);
+}
+
+static void md1_watch_end(struct work_struct *work)
+{
+	unsigned int i, j, count;
+
+	unregister_trace_regmap_reg_write(md1_record_vsel, md1_watch_map);
+	tracepoint_synchronize_unregister();
+	count = atomic_read(&md1_write_count);
+	CCCI_NORMAL_LOG(0, TAG, "MD1 boot AP vsel writes=%u (first %zu captured)\n",
+			count, ARRAY_SIZE(md1_writes));
+	for (i = 0; i < min_t(unsigned int, count, ARRAY_SIZE(md1_writes)); i++) {
+		struct md1_vsel_record *entry = &md1_writes[i];
+
+		CCCI_NORMAL_LOG(0, TAG, "MD1 boot AP write %u at_us=%llu selector=%u\n",
+				i, entry->time_us, entry->selector);
+		for (j = 0; j < entry->depth; j++)
+			CCCI_NORMAL_LOG(0, TAG, "MD1 boot AP write %u caller %ps\n",
+					i, (void *)entry->stack[j]);
+	}
+}
+
+static DECLARE_DELAYED_WORK(md1_watch_stop, md1_watch_end);
+
+static void md1_watch_start(void)
+{
+	struct regulator *reg = md_reg_table[0].reg_ref;
+	struct regmap *map;
+	int ret;
+
+	/* First MD1 boot only. Never leave global write tracing on for HS2. */
+	if (md1_watch_map || md_cd_plat_val_ptr.md_gen != 6293 ||
+	    IS_ERR_OR_NULL(reg) || strcmp(md_reg_table[0].reg_name, "md-vmodem"))
+		return;
+	map = regulator_get_regmap(reg);
+	if (IS_ERR_OR_NULL(map) ||
+	    regulator_get_hardware_vsel_register(reg, &md1_vsel_addr, &md1_vsel_mask) ||
+	    !md1_vsel_mask)
+		return;
+	ret = register_trace_regmap_reg_write(md1_record_vsel, map);
+	CCCI_NORMAL_LOG(0, TAG, "MD1 boot AP vsel watch reg=%#x ret=%d\n",
+			md1_vsel_addr, ret);
+	if (!ret) {
+		md1_watch_map = map;
+		schedule_delayed_work(&md1_watch_stop, msecs_to_jiffies(2000));
+	}
+}
+#endif
+
 void md1_log_boot_voltage(const char *stage)
 {
 	int i;
@@ -1842,6 +1928,9 @@ static int md_cd_power_on(struct ccci_modem *md)
 	void __iomem *md_rgu_base;
 	struct arm_smccc_res res;
 
+#if IS_ENABLED(CONFIG_TRACEPOINTS) && IS_ENABLED(CONFIG_STACKTRACE)
+	md1_watch_start();
+#endif
 	/* step 1: PMIC setting,if setting DPSW bypass this step */
 	if (!(md_cd_plat_val_ptr.power_flow_config & (1 << MD_DPSW_SETTING)))
 		md1_pmic_setting_on();
