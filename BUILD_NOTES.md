@@ -46,3 +46,18 @@ After restoring the sources and other ROM patches, run from the ROM root
 Adjust JOBS to the available CPU and memory. Outputs are boot.img and
 vendor.img under out/target/product/fire. The wrapper passed bash -n.
 The recovered tree has not been rebuilt on a replacement server.
+
+## Power hint ordering on 6.12
+
+libperfmgr FileNode::Update picks the first active value in array order.
+Keep the strongest minimum first (lower index means faster on GED).
+Simulated concurrent LAUNCH and INTERACTION now selects LAUNCH for both
+uclamp nodes, GPU boost and DRAM. All individual actions, timeouts and
+idle defaults are unchanged. init.cgroup.rc selects schedutil on both
+clusters, matching the kernel config. This build has no sugov_ext.
+
+After rebuilding vendor, check actual writable nodes and Power HAL errors.
+The kernel uses a DVFSRC stub, so no DRAM increase can be inferred from
+the requested floor. Compare app launch time, SystemUI FrameTimeline and
+frequency traces over repeated taps and a ten-minute run, recording
+thermal status and checking that floors return to idle after boosts expire.

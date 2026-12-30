@@ -52,34 +52,34 @@
       "Name": "TAUclampMin",
       "Path": "/dev/cpuctl/top-app/cpu.uclamp.min",
       "Values": [
-        "0",
-        "25",
+        "100",
         "50",
-        "100"
+        "25",
+        "0"
       ],
-      "DefaultIndex": 0,
+      "DefaultIndex": 3,
       "ResetOnInit": true
     },
     {
       "Name": "FGUclampMin",
       "Path": "/dev/cpuctl/foreground/cpu.uclamp.min",
       "Values": [
-        "0",
-        "25",
+        "100",
         "50",
-        "100"
+        "25",
+        "0"
       ],
-      "DefaultIndex": 0,
+      "DefaultIndex": 3,
       "ResetOnInit": true
     },
     {
       "Name": "CDUclampMin",
       "Path": "/dev/cpuctl/camera-daemon/cpu.uclamp.min",
       "Values": [
-        "0",
-        "100"
+        "100",
+        "0"
       ],
-      "DefaultIndex": 0,
+      "DefaultIndex": 1,
       "ResetOnInit": true,
       "AllowFailure": true
     },
@@ -87,23 +87,23 @@
       "Name": "DRAMMinFreq",
       "Path": "/sys/class/devfreq/mtk-dvfsrc-devfreq/min_freq",
       "Values": [
-        "1534000000",
+        "3600000000",
         "2400000000",
-        "3600000000"
+        "1534000000"
       ],
-      "DefaultIndex": 0,
+      "DefaultIndex": 2,
       "ResetOnInit": true
     },
     {
       "Name": "GPUBoostOpp",
       "Path": "/sys/kernel/ged/hal/custom_boost_gpu_freq",
       "Values": [
-        "31",
-        "22",
+        "0",
         "13",
-        "0"
+        "22",
+        "31"
       ],
-      "DefaultIndex": 0,
+      "DefaultIndex": 3,
       "ResetOnInit": true
     },
     {
