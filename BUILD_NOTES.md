@@ -183,3 +183,11 @@ render threads and frame times in a repeatable scene. Restricted shell
 access to sysfs is inconclusive. Use a permitted userdebug trace to
 verify actual frame processing and DRAM requests. Check screen off/on,
 audio, camera, thermals and idle floors. No FPS gain is established yet.
+
+### USB input budget (crDroid 17.0)
+Run device/xiaomi/fire/patches/apply-patches.sh before building. The
+system/core healthd patch reads usb/current_max and usb/voltage_max for
+Fire USB. Missing limits give no estimate. Rebuild boot and vendor with
+the new kernel and Health service. Check dumpsys battery against usb/uevent.
+A type 5 laptop at a 500 mA limit should report 500000 and 5000000,
+even when battery/current_now is negative. These are nominal limits.

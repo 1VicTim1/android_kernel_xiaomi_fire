@@ -1,0 +1,34 @@
+diff --git a/healthd/BatteryMonitor.cpp b/healthd/BatteryMonitor.cpp
+index 0daf4b5..749d088 100644
+--- a/healthd/BatteryMonitor.cpp
++++ b/healthd/BatteryMonitor.cpp
+@@ -609,6 +609,15 @@ void BatteryMonitor::updateValues(void) {
+             int ChargingVoltage = 0;
+
+-            // Prefer battery current_now / voltage_now
+-            if (access(SYSFS_BATTERY_CURRENT, R_OK) == 0) {
++            // Fire has a USB input limit and VBUS ADC, but no IBUS meter.
++            // Never substitute battery discharge or cell voltage for USB limits.
++            char device[PROPERTY_VALUE_MAX] = {};
++            property_get("ro.product.device", device, "");
++            const bool fireUsb = !strcmp(device, "fire") && !strcmp(chargerName.c_str(), "usb");
++            if (fireUsb) {
++                path.clear();
++                path.appendFormat("%s/usb/current_max", POWER_SUPPLY_SYSFS_PATH);
++                ChargingCurrent = tryGetIntField(path).value_or(0);
++                if (ChargingCurrent <= 0) continue;
++            } else if (access(SYSFS_BATTERY_CURRENT, R_OK) == 0) {
+                 ChargingCurrent = abs(tryGetIntField(String8(SYSFS_BATTERY_CURRENT)).value_or(0));
+             } else {
+@@ -621,5 +630,10 @@ void BatteryMonitor::updateValues(void) {
+             }
+
+-            if (access(SYSFS_BATTERY_VOLTAGE, R_OK) == 0) {
++            if (fireUsb) {
++                path.clear();
++                path.appendFormat("%s/usb/voltage_max", POWER_SUPPLY_SYSFS_PATH);
++                ChargingVoltage = tryGetIntField(path).value_or(0);
++                if (ChargingVoltage <= 0) continue;
++            } else if (access(SYSFS_BATTERY_VOLTAGE, R_OK) == 0) {
+                 ChargingVoltage = abs(tryGetIntField(String8(SYSFS_BATTERY_VOLTAGE)).value_or(0));
+             } else {
