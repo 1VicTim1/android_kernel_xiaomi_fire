@@ -117,7 +117,7 @@ config FIRE_I2C_MT65XX_VENDOR
 
 config FIRE_CHARGER
 	bool "SYV690 charger of fire"
-	depends on I2C && REGMAP_I2C
+	depends on I2C && REGMAP_I2C && POWER_SUPPLY
 	default y
 	help
 	  Programs the stock limits into the SYV690 (BQ25890 compatible),

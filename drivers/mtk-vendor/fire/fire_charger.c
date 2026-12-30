@@ -10,9 +10,14 @@
  */
 
 #include <linux/bitfield.h>
+#include <linux/gpio.h>
 #include <linux/i2c.h>
+#include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/of_gpio.h>
+#include <linux/power_supply.h>
 #include <linux/pm_wakeup.h>
 #include <linux/suspend.h>
 #include <linux/regmap.h>
@@ -56,6 +61,8 @@ static const struct regmap_config fire_chg_regmap = {
 	.max_register = REG14,
 };
 
+static DEFINE_MUTEX(fire_chg_lock);
+
 static struct {
 	struct regmap *map;
 	unsigned int iinlim;	/* REG00 IINLIM field for the DT input limit */
@@ -63,21 +70,35 @@ static struct {
 	struct fire_charger_state st;
 	struct wakeup_source *ws;
 	unsigned long next_dump;
+	unsigned int retries;
+	atomic_t irq_pending;
 	bool ready;
 } fire_chg;
 
 int fire_charger_get(struct fire_charger_state *st)
 {
-	if (!READ_ONCE(fire_chg.ready))
+	guard(mutex)(&fire_chg_lock);
+	if (!fire_chg.ready)
 		return -ENODEV;
 	*st = fire_chg.st;
 	return 0;
+}
+
+static void fire_chg_notify(const char *name)
+{
+	struct power_supply *psy = power_supply_get_by_name(name);
+
+	if (psy) {
+		power_supply_changed(psy);
+		power_supply_put(psy);
+	}
 }
 
 static void fire_chg_update(void)
 {
 	struct fire_charger_state st = {};
 	unsigned int r0b, r0c, r0e, r11, r12;
+	bool cable, changed;
 
 	if (regmap_read(fire_chg.map, REG0B, &r0b) ||
 	    regmap_read(fire_chg.map, REG0C, &r0c) ||
@@ -119,8 +140,11 @@ static void fire_chg_update(void)
 	else if (!st.online && fire_chg.ws->active)
 		__pm_relax(fire_chg.ws);
 
-	if (st.online != fire_chg.st.online || st.chrg_stat != fire_chg.st.chrg_stat ||
-	    time_after(jiffies, fire_chg.next_dump)) {
+	/* Only the worker writes the snapshot after the initial probe. */
+	cable = !fire_chg.ready || st.online != fire_chg.st.online;
+	changed = cable || st.chrg_stat != fire_chg.st.chrg_stat ||
+		  st.faults != fire_chg.st.faults;
+	if (changed || time_after(jiffies, fire_chg.next_dump)) {
 		u8 regs[REG14 + 1];
 
 		pr_info("fire-charger: online %d type %u stat %u vbus %d mV ichg %d mA fault %#x\n",
@@ -130,14 +154,66 @@ static void fire_chg_update(void)
 			pr_debug("fire-charger: regs %*ph\n", (int)sizeof(regs), regs);
 		fire_chg.next_dump = jiffies + 60 * HZ;
 	}
+	mutex_lock(&fire_chg_lock);
 	fire_chg.st = st;
-	WRITE_ONCE(fire_chg.ready, true);
+	fire_chg.ready = true;
+	mutex_unlock(&fire_chg_lock);
+
+	/* VBUS can precede a valid charge state. Never poll fast indefinitely. */
+	if (cable)
+		fire_chg.retries = 4;
+	if (!st.online || st.chrg_stat || st.faults)
+		fire_chg.retries = 0;
+
+	if (cable)
+		fire_chg_notify("usb");
+	if (changed)
+		fire_chg_notify("battery");
 }
 
 static void fire_chg_work(struct work_struct *work)
 {
+	unsigned long delay = FIRE_CHG_POLL;
+
 	fire_chg_update();
-	schedule_delayed_work(&fire_chg.work, FIRE_CHG_POLL);
+	/* One more sample if the interrupt preceded VBUS_GOOD. */
+	if (atomic_xchg(&fire_chg.irq_pending, 0) && !fire_chg.st.online)
+		fire_chg.retries = 1;
+	if (fire_chg.retries) {
+		fire_chg.retries--;
+		delay = msecs_to_jiffies(250);
+	}
+	schedule_delayed_work(&fire_chg.work, delay);
+}
+
+static irqreturn_t fire_chg_irq(int irq, void *data)
+{
+	atomic_set(&fire_chg.irq_pending, 1);
+	mod_delayed_work(system_wq, &fire_chg.work, 0);
+	return IRQ_HANDLED;
+}
+
+/* The stock overlay has a GPIO specifier, not a Linux GPIO number. */
+static int fire_chg_request_irq(struct i2c_client *client)
+{
+	struct device *dev = &client->dev;
+	int irq = client->irq;
+	int gpio, ret;
+
+	if (!irq) {
+		gpio = of_get_named_gpio(dev->of_node, "syv690,intr_gpio", 0);
+		if (gpio < 0)
+			return gpio;
+		ret = devm_gpio_request_one(dev, gpio, GPIOF_IN, "fire-charger");
+		if (ret)
+			return ret;
+		irq = gpio_to_irq(gpio);
+		if (irq < 0)
+			return irq;
+	}
+
+	return devm_request_irq(dev, irq, fire_chg_irq, IRQF_TRIGGER_FALLING,
+				"fire-charger", client);
 }
 
 /*
@@ -212,7 +288,11 @@ static int fire_chg_probe(struct i2c_client *client)
 		return -ENOMEM;
 	INIT_DELAYED_WORK(&fire_chg.work, fire_chg_work);
 	fire_chg_update();
-	schedule_delayed_work(&fire_chg.work, FIRE_CHG_POLL);
+	ret = fire_chg_request_irq(client);
+	if (ret)
+		dev_warn(dev, "charger IRQ unavailable (%d), polling only\n", ret);
+	/* Recheck after arming the edge to cover a plug during probe. */
+	schedule_delayed_work(&fire_chg.work, msecs_to_jiffies(250));
 	register_pm_notifier(&fire_chg_pm_nb);
 	return 0;
 }

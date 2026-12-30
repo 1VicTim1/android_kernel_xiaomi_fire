@@ -205,10 +205,13 @@ static void fire_battery_work(struct work_struct *work)
 {
 	struct fire_battery *fb = container_of(to_delayed_work(work),
 					       struct fire_battery, work);
+	struct fire_charger_state st;
 
 	fire_battery_update(fb);
 	power_supply_changed(fb->bat);
-	power_supply_changed(fb->usb);
+	/* SYV690 publishes ONLINE transitions. Keep the ADC fallback alive. */
+	if (fire_charger_get(&st))
+		power_supply_changed(fb->usb);
 	schedule_delayed_work(&fb->work, FIRE_BAT_POLL);
 }
 
