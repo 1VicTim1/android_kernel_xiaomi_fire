@@ -95,3 +95,18 @@ override and kernel logs for software IO TLB allocation and MUSB DMA
 overflow. Repeat large ADB transfers and compare hashes. Test fastbootd
 stage separately without flashing. The previous successful stage test did
 not test writes or identify the recovery kernel.
+
+## LITTLE policy selection
+
+MT6768 and 6768_v7 use 1700000 kHz for the early boot floor, LAUNCH
+and DISPLAY_CHANGE. Only a policy0 cpuinfo_max_freq of 1800000 selects
+powerhint-g75.json via libinit before Power HAL startup. Missing or
+unreadable sysfs falls back to 1700000. Neither profile caps CPU frequency.
+The Soong rule derives the G75 file from the common JSON. Run
+python3 tools/check-fire-power.py to compare both configurations.
+
+Include updated libinit in the ROM for automatic G75 selection. On older
+systems without the new init code the base profile still works. Verify
+getprop vendor.powerhal.config and policy0/cpuinfo_max_freq on the device.
+Both profile tests and a host selection test passed. ROM packaging and
+on-device startup have yet to be verified.

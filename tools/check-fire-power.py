@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check Fire libperfmgr node references and first-active-value arbitration."""
 import json
+import re
+import subprocess
 from pathlib import Path
 
 cfg = json.loads((Path(__file__).resolve().parents[1] / "configs/powerhint.json").read_text())
@@ -48,4 +50,14 @@ for mode in ("LAUNCH", "DISPLAY_CHANGE"):
 assert select("CPULittleMinFreq", game) == "1500000"
 assert nodes["CPUBigMinFreq"]["Values"][0] == "2000000"
 assert "1800000" in nodes["CPUBigMinFreq"]["Values"]
-print(f"OK: {len(nodes)} nodes, {len(actions)} hints, MT6768 floors, game overlap and release")
+# Execute the exact Soong sed expression and check the whole output.
+root = Path(__file__).resolve().parents[1]
+rule = (root / "Android.bp").read_text().split('name: "fire_powerhint_g75_json"', 1)[1]
+expr = re.search(r"cmd: \"sed '([^']+)'", rule)[1].replace(r'\"', '"')
+g75 = json.loads(subprocess.check_output(["sed", expr, root / "configs/powerhint.json"]))
+nodes["CPULittleMinFreq"]["Values"][0] = "1800000"
+for a in cfg["Actions"]:
+    if a["Node"] == "CPULittleMinFreq" and a["PowerHint"] in ("LAUNCH", "DISPLAY_CHANGE"):
+        a["Value"] = "1800000"
+assert g75 == cfg, "G75 must only change the LITTLE peak and its two votes"
+print(f"OK: {len(nodes)} nodes, {len(actions)} hints, MT6768 and G75 floors, game overlap and release")

@@ -20,3 +20,18 @@ install_symlink {
     installed_location: "lib64/hw/fingerprint.goodix.default.so",
     symlink_target: "/vendor/lib64/hw/fingerprint.goodix.so",
 }
+
+// G75 shares all modes with MT6768. Only the policy0 peak differs.
+genrule {
+    name: "fire_powerhint_g75_json",
+    srcs: ["configs/powerhint.json"],
+    out: ["powerhint-g75.json"],
+    cmd: "sed '/CPULittleMinFreq/,/}/s/\"1700000\"/\"1800000\"/g' $(in) > $(out)",
+}
+
+prebuilt_etc {
+    name: "fire_powerhint_g75",
+    vendor: true,
+    src: ":fire_powerhint_g75_json",
+    filename: "powerhint-g75.json",
+}

@@ -9,7 +9,9 @@
 #define _REALLY_INCLUDE_SYS__SYSTEM_PROPERTIES_H_
 #include <sys/_system_properties.h>
 #include <sys/sysinfo.h>
+#include <android-base/file.h>
 #include <android-base/properties.h>
+#include <android-base/strings.h>
 
 #include "property_service.h"
 #include "vendor_init.h"
@@ -95,8 +97,21 @@ void set_marketname()
     property_override("bluetooth.device.default_name", name);
 }
 
+// libperfmgr reads vendor.powerhal.config before vendor.powerhal.init.
+// Use the hardware limit, as scaling_max_freq can reflect thermal votes.
+static void configure_power_profile()
+{
+    string max_khz;
+    if (android::base::ReadFileToString(
+                "/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq", &max_khz) &&
+        android::base::Trim(max_khz) == "1800000") {
+        property_override("vendor.powerhal.config", "powerhint-g75.json");
+    }
+}
+
 void vendor_load_properties()
 {
+    configure_power_profile();
     set_marketname();
     configure_dalvik_and_lmkd();
 }
