@@ -328,3 +328,38 @@ cases write order, PLL settings and requested delays matched. Read calls
 fell from 1,013,276 to 909,108 with instantaneous mock readback. This is
 not an on-device latency measurement. Check for regulator errors and
 compare CPU frequency traces, temperature and frame deadlines on hardware.
+
+## Fire MT6768 VDEC compile experiment
+
+The Fire DTB selects mediatek,mt6768-vcodec-dec with IPM 1 and
+mediatek-vcu. The donor is the V1 decoder and VCU subset of
+https://github.com/Xiaomi-MT689x-Android-Mainline-kernel/kernel_device_modules-6.12/tree/0c11e2bfe6d157ce265eb5316055e593cb9b1138
+under drivers/media/platform, with the trusted memory API header.
+No encoder or VCP implementation was imported. No ROM defaults changed.
+
+Use a separate output directory with the ROM fire_defconfig as .config
+and the existing LLVM 19 and Rust 1.85.1 environment. From the kernel root run
+
+```bash
+export ARCH=arm64 LLVM=1
+scripts/config --file "$OUT/.config" -e FIRE_MTK_VDEC
+make O="$OUT" olddefconfig
+p=drivers/mtk-vendor/drivers/media/platform
+make O="$OUT" -j4 "$p/mtk-vcu/" "$p/mtk-vcodec/"
+ld.lld -r --whole-archive "$OUT/$p/mtk-vcu/built-in.a" "$OUT/$p/mtk-vcodec/built-in.a" -o "$OUT/vdec-test.o"
+llvm-nm -u "$OUT/vdec-test.o"
+```
+
+All 14 objects compiled and linked relocatably. The two existing ASoC
+Kconfig type warnings remain. This is not a bootable target. Secure CMDQ
+objects are gated by MTK_GZ_TZ_SYSTEM, absent on this build. Resolve
+cmdq_sec_* with the correct Fire backend, dmabuf_to_secure_handle,
+is_disable_map_sec and the two mtk_smi_dbg_*pwr_ctrl_cb callbacks before
+attempting a full link. Do not stub protected buffers or assume GenieZone.
+Verify the 32-bit vendor ABI, device permissions and power transitions on
+hardware before enabling. No handset was flashed.
+
+Run bash tools/fire-video-check.sh on an ADB host during normal playback
+and again during a stall. Compare the active Codec2 instance, errors,
+V4L2 names and Power HAL dumps alongside YouTube codec, buffer health and
+dropped frame counts. A listed codec alone does not establish that it ran.
