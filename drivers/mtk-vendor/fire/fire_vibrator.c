@@ -340,6 +340,11 @@ static const struct attribute_group *vibr_group[] = {
 };
 
 static struct led_classdev led_vibr = {
+	/*
+	 * Android owns state, duration and activate. Generic LED triggers
+	 * would register the same files and remove them on rollback.
+	 */
+	.flags		= LED_SYSFS_DISABLE,
 	.name		= "vibrator",
 	.groups		= vibr_group,
 };
