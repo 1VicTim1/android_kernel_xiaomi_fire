@@ -107,7 +107,7 @@ static inline void mt6577_auxadc_mod_reg(void __iomem *reg,
 	writel(val, reg);
 }
 
-static int mt6577_auxadc_read(struct iio_dev *indio_dev,
+static int mt6577_auxadc_read_locked(struct iio_dev *indio_dev,
 			      struct iio_chan_spec const *chan)
 {
 	u32 val;
@@ -118,7 +118,7 @@ static int mt6577_auxadc_read(struct iio_dev *indio_dev,
 	reg_channel = adc_dev->reg_base + MT6577_AUXADC_DAT0 +
 		      chan->channel * 0x04;
 
-	mutex_lock(&adc_dev->lock);
+	lockdep_assert_held(&adc_dev->lock);
 
 	mt6577_auxadc_mod_reg(adc_dev->reg_base + MT6577_AUXADC_CON1,
 			      0, 1 << chan->channel);
@@ -170,15 +170,25 @@ static int mt6577_auxadc_read(struct iio_dev *indio_dev,
 	/* read data */
 	val = readl(reg_channel) & MT6577_AUXADC_DAT_MASK;
 
-	mutex_unlock(&adc_dev->lock);
 
 	return val;
 
 err_timeout:
 
-	mutex_unlock(&adc_dev->lock);
 
 	return -ETIMEDOUT;
+}
+
+static int mt6577_auxadc_read(struct iio_dev *indio_dev,
+                              struct iio_chan_spec const *chan)
+{
+	struct mt6577_auxadc_device *adc = iio_priv(indio_dev);
+	int ret;
+
+	mutex_lock(&adc->lock);
+	ret = mt6577_auxadc_read_locked(indio_dev, chan);
+	mutex_unlock(&adc->lock);
+	return ret;
 }
 
 static int mt6577_auxadc_read_raw(struct iio_dev *indio_dev,
@@ -335,3 +345,7 @@ module_platform_driver(mt6577_auxadc_driver);
 MODULE_AUTHOR("Zhiyong Tao <zhiyong.tao@mediatek.com>");
 MODULE_DESCRIPTION("MTK AUXADC Device Driver");
 MODULE_LICENSE("GPL v2");
+
+#if defined(CONFIG_FIRE_CPUFREQ) && !defined(MODULE)
+#include "fire_tc.h"
+#endif

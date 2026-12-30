@@ -542,6 +542,115 @@ static const struct iio_info mt6359_auxadc_iio_info = {
 	.read_raw = mt6359_auxadc_read_raw,
 };
 
+#include <linux/of.h>
+#include <linux/thermal.h>
+
+struct fire_pmic_zone {
+	struct mt6359_auxadc *adc;
+	const struct iio_chan_spec *chan;
+	int intercept;
+	int divisor;
+};
+
+static int fire_pmic_temp(struct thermal_zone_device *tz, int *temp)
+{
+	struct fire_pmic_zone *z = thermal_zone_device_priv(tz);
+	int ret, raw, mc;
+
+	scoped_guard(mutex, &z->adc->lock) {
+		ret = mt6359_auxadc_read_adc(z->adc, z->chan, &raw);
+	}
+	if (ret)
+		return ret;
+	if (!raw || raw == 4095)
+		return -EAGAIN;
+	mc = z->intercept - (raw * 1800 / 4096) * 1000000 / z->divisor;
+	if (mc < -50000 || mc > 150000)
+		return -ERANGE;
+	*temp = mc;
+	return 0;
+}
+
+static const struct thermal_zone_device_ops fire_pmic_ops = {
+	.get_temp = fire_pmic_temp,
+};
+
+static void fire_pmic_unregister(void *data)
+{
+	thermal_zone_device_unregister(data);
+}
+
+/* MT6768 mtk_pmic_efuse.c conversion, MT6358 calibration shadow registers. */
+static void fire_pmic_register(struct mt6359_auxadc *adc)
+{
+	static const struct {
+		const char *name;
+		int channel;
+		int factor;
+	} zones[] = {
+		{ "mtktspmic", MT6358_AUXADC_CHIP_TEMP, 1681 },
+		{ "mt6358tsbuck1", MT6358_AUXADC_VCORE_TEMP, 1863 },
+		{ "mt6358tsbuck2", MT6358_AUXADC_VPROC_TEMP, 1863 },
+		{ "mt6358tsbuck3", MT6358_AUXADC_VGPU_TEMP, 1863 },
+	};
+	unsigned int reg[6];
+	int i, slope, deg, vts[4], ret;
+	bool calibrated;
+
+	for (i = 0; i < ARRAY_SIZE(reg); i++) {
+		ret = regmap_read(adc->regmap, 0x11ce + 2 * i, &reg[i]);
+		if (ret) {
+			dev_warn(adc->dev, "MT6358 thermal: calibration read failed %d\n", ret);
+			return;
+		}
+	}
+	calibrated = reg[0] & BIT(8);
+	deg = calibrated ? reg[0] & 63 : 50;
+	if (deg < 38 || deg > 60)
+		deg = 53;
+	slope = calibrated && (reg[3] & BIT(4)) ? reg[2] & 63 : 0;
+	if (reg[2] & BIT(8))
+		slope = -slope;
+	vts[0] = reg[1] & 0x1fff;
+	vts[1] = reg[4] & 0x1fff;
+	vts[2] = reg[5] & 0x1fff;
+	vts[3] = (reg[3] >> 5) & 0x7ff;
+
+	for (i = 0; i < ARRAY_SIZE(zones); i++) {
+		struct thermal_zone_device *tz;
+		struct fire_pmic_zone *z;
+		int code = calibrated ? vts[i] : 1600;
+		int idx = zones[i].channel;
+
+		if (!code || code >= 4095 ||
+		    mt6358_auxadc_channels[idx].channel != idx) {
+			dev_warn(adc->dev, "MT6358 thermal: invalid %s\n", zones[i].name);
+			continue;
+		}
+		z = devm_kzalloc(adc->dev, sizeof(*z), GFP_KERNEL);
+		if (!z)
+			return;
+		z->adc = adc;
+		z->chan = &mt6358_auxadc_channels[idx];
+		z->divisor = zones[i].factor + slope;
+		z->intercept = deg * 500 + (code * 1800 / 4096) * 1000000 /
+			       (zones[i].factor + 10 * slope);
+		tz = thermal_tripless_zone_device_register(zones[i].name, z,
+							  &fire_pmic_ops, NULL);
+		if (IS_ERR(tz)) {
+			dev_warn(adc->dev, "MT6358 thermal: %s registration %ld\n",
+				 zones[i].name, PTR_ERR(tz));
+			continue;
+		}
+		if (devm_add_action_or_reset(adc->dev, fire_pmic_unregister, tz))
+			continue;
+		ret = thermal_zone_device_enable(tz);
+		if (ret)
+			dev_warn(adc->dev, "MT6358 thermal: %s enable failed %d\n",
+				 zones[i].name, ret);
+	}
+}
+
 static int mt6359_auxadc_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -581,6 +690,9 @@ static int mt6359_auxadc_probe(struct platform_device *pdev)
 	ret = devm_iio_device_register(dev, indio_dev);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to register iio device\n");
+
+	if (of_machine_is_compatible("mediatek,MT6768") && adc_dev->chip_info == &mt6358_chip_info)
+		fire_pmic_register(adc_dev);
 
 	return 0;
 }
