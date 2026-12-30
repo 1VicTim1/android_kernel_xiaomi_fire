@@ -26,3 +26,23 @@ with the module lookup codes, vendor file list and SELinux denials.
 Checked fresh, previously patched and repeated application against
 hardware/xiaomi 88ddc61 and vendor d8afd7e target files. Full ROM build
 and device verification are pending.
+
+## Restoring the build server
+
+The MT6768 overlay edit from the server reproduces device.mk blob
+7b741a6 on base 131620297. It is included alongside the fingerprint
+packages. Do not reapply fire-overlay-backup.patch.
+
+The previous ~/rebuild is preserved as tools/rebuild with automatic
+log/cache directory creation and a JOBS override (default 128). It needs
+a synced crDroid 13 tree at ~/fire-build/crdroid13, the fire-touch-6.12
+branch in kernel/xiaomi/fire, device-fire-17.0 in device/xiaomi/fire,
+the matching vendor and hardware repositories and /usr/bin/ccache.
+After restoring the sources and other ROM patches, run from the ROM root
+
+    bash device/xiaomi/fire/patches/fire-hardware/apply.sh &&
+    JOBS=8 bash device/xiaomi/fire/tools/rebuild
+
+Adjust JOBS to the available CPU and memory. Outputs are boot.img and
+vendor.img under out/target/product/fire. The wrapper passed bash -n.
+The recovered tree has not been rebuilt on a replacement server.

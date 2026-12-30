@@ -1,0 +1,18 @@
+#!/bin/bash
+cd ~/fire-build/crdroid13 || exit 1
+
+export USE_CCACHE=1
+export CCACHE_DIR="$HOME/fire-build/ccache"
+export CCACHE_EXEC=/usr/bin/ccache
+export CCACHE_BASEDIR="$PWD"
+export CCACHE_COMPRESS=true
+
+source build/envsetup.sh || exit 1
+source vendor/lineage/vars/aosp_target_release || exit 1
+export LINEAGE_BUILD=fire
+_lunch_meat lineage_fire "$aosp_target_release" userdebug || exit 1
+
+mkdir -p "$HOME/fire-build/logs" "$CCACHE_DIR" || exit 1
+set -o pipefail
+m -j"${JOBS:-128}" bootimage vendorimage 2>&1 |
+    tee ~/fire-build/logs/rebuild-$(date +%H-%M-%S).log
