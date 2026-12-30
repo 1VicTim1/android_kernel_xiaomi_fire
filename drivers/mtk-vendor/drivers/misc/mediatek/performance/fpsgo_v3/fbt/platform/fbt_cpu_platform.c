@@ -46,16 +46,22 @@ static int platform_fpsgo_probe(struct platform_device *pdev)
 
 	FPSGO_LOGE("%s\n", __func__);
 
-	bw_path = of_icc_get(&pdev->dev, "fpsgo-perf-bw");
-	if (IS_ERR(bw_path)) {
-		bw_path = NULL;
-		dev_info(&pdev->dev, "get cm-perf_bw fail\n");
-		FPSGO_LOGE("%s unable to get bw_path\n", __func__);
-	}
-
+	generate_dram_boost_enable();
+	if (plat_dram_boost_enable == 2) {
+		bw_path = of_icc_get(&pdev->dev, "fpsgo-perf-bw");
+		if (IS_ERR(bw_path)) {
+			ret = PTR_ERR(bw_path);
+			bw_path = NULL;
+			dev_info(&pdev->dev, "fpsgo-perf-bw unavailable: %pe\n",
+				 ERR_PTR(ret));
+		}
 #if IS_ENABLED(CONFIG_MTK_DVFSRC)
 		peak_bw = dvfsrc_get_required_opp_peak_bw(node, 0);
-#endif /* CONFIG_MTK_DVFSRC */
+#endif
+		dev_info(&pdev->dev, "FBT DRAM: path=%s DVFSRC=%d peak=%u kB/s\n",
+			 bw_path ? "ready" : "missing",
+			 IS_ENABLED(CONFIG_MTK_DVFSRC), peak_bw);
+	}
 
 	ret = of_property_read_u32(node,
 			 "gcc-enable", &retval);
@@ -78,7 +84,6 @@ static int platform_fpsgo_probe(struct platform_device *pdev)
 
 	generate_cpu_mask();
 	generate_sbe_rescue_enable();
-	generate_dram_boost_enable();
 	generate_ux_scroll_general_policy();
 	generate_smart_launch_enable();
 
@@ -88,6 +93,8 @@ static int platform_fpsgo_probe(struct platform_device *pdev)
 static void platform_fpsgo_remove(struct platform_device *pdev)
 {
 	icc_put(bw_path);
+	bw_path = NULL;
+	peak_bw = 0;
 }
 
 static const struct of_device_id platform_fpsgo_of_match[] = {
@@ -140,10 +147,11 @@ void fbt_notify_CM_limit(int reach_limit)
 void fbt_boost_dram(int boost)
 {
 	if (plat_dram_boost_enable == 2 && bw_path && peak_bw) {
-		if (boost)
-			icc_set_bw(bw_path, 0, peak_bw);
-		else
-			icc_set_bw(bw_path, 0, 0);
+		int ret = icc_set_bw(bw_path, 0, boost ? peak_bw : 0);
+
+		if (ret)
+			pr_warn_ratelimited("FPSGO: DRAM vote boost=%d failed: %d\n",
+					    boost, ret);
 	}
 
 #if IS_ENABLED(CONFIG_MTK_SPM_V4)

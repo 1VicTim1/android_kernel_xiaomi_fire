@@ -331,7 +331,7 @@ compare CPU frequency traces, temperature and frame deadlines on hardware.
 
 ## Experimental Fire VDEC and FPSGO V3 for the monolithic ROM
 
-Pair with device branch fire-vdec-fpsgo-17.0. Fire DT selects
+Pair with device branch device-fire-17.0. Fire DT selects
 mediatek,mt6768-vcodec-dec (IPM 1) and mediatek-vcu. VCU and the V1
 decoder use the following donor together with the FPSGO V3 controller.
 
@@ -497,3 +497,23 @@ bash scripts/fire-hw-report.sh > fire-radio-next.txt 2>&1 from an ADB
 host around 60 seconds after power on. Check for READY, non-empty
 baseband, Radio services, SIM state and working calls/data. Compare
 against a working 6.6 run before changing any regulator policy.
+
+## 6.12 monolithic and device-fire-17.0
+
+GitLab main ca830942b is already included. The separate 6.12-GKI
+branch preserves the staged GKI work and is not the ROM kernel.
+For the paired Android patch preparation and tests see BUILD_NOTES.md
+in device-fire-17.0. Updating boot alone cannot update libgui or the HALs.
+
+The Fire DTB at kernel/dtb/fire.dtb (DT table entry at 0x40) requests
+boost-dram 2 and fpsgo-perf-bw. The ROM config after olddefconfig has
+MTK_FPSGO_V3=y, INTERCONNECT=y, INTERCONNECT_MTK unset and
+MTK_DVFSRC_STUB=y. FBT cannot derive a nonzero peak through the real
+MTK_DVFSRC helper here. The probe now logs the path error and actual
+peak, and reports failed interconnect votes. No bandwidth or voltage
+was guessed. Check dmesg for FBT DRAM and fpsgo-perf-bw separately
+from frame processing. The existing Lineage DRAM floor is independent.
+
+Recompiled fbt_cpu_platform.o with Android clang r536225, ARCH=arm64
+LLVM=1 and the ROM config. The two existing audio Kconfig warnings
+remain. This was an object build. Full ROM and hardware tests are pending.
