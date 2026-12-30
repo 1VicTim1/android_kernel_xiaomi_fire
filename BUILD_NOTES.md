@@ -35,7 +35,7 @@ packages. Do not reapply fire-overlay-backup.patch.
 
 The previous ~/rebuild is preserved as tools/rebuild with automatic
 log/cache directory creation and a JOBS override (default 128). It needs
-a synced crDroid 13 tree at ~/fire-build/crdroid13, the fire-touch-6.12
+a synced crDroid 13 tree at ~/fire-build/crdroid13, the 6.12
 branch in kernel/xiaomi/fire, device-fire-17.0 in device/xiaomi/fire,
 the matching vendor and hardware repositories and /usr/bin/ccache.
 After restoring the sources and other ROM patches, run from the ROM root
@@ -58,7 +58,7 @@ clusters, matching the kernel config. This build has no sugov_ext.
 
 ## Experimental 6.12 video and gaming configuration
 
-Pair fire-vdec-fpsgo-17.0 with the kernel branch fire-vdec-6.12-wip.
+Pair device-fire-17.0 with the kernel branch 6.12.
 Use kernel/fire_defconfig and rebuild both boot and vendor. The 6.12
 configuration builds FPSGO V3 in. Do not load a 6.6 fpsgo.ko. The V1
 decoder requires the userspace VCU service. Protected video is unsupported.
@@ -110,3 +110,76 @@ systems without the new init code the base profile still works. Verify
 getprop vendor.powerhal.config and policy0/cpuinfo_max_freq on the device.
 Both profile tests and a host selection test passed. ROM packaging and
 on-device startup have yet to be verified.
+
+## Lineage Power HAL, MTKPower and FPSGO
+
+Use kernel branch 6.12 and device-fire-17.0. The independent 6.12-GKI
+branch retains the staged module port. Previous work is under archive/
+tags. GitLab kernel ca830942b and device 17.0 b6697af65 were already
+ancestors. Do not mix in the 16.0-gki product.
+
+From a synced crDroid 17.0 tree with vendor/xiaomi/fire d8afd7e and
+hardware/mediatek lineage-24.0, install curl and patchelf. From the ROM
+root, before building, run the following after normal environment setup
+and lunch for lineage_fire userdebug.
+
+    bash device/xiaomi/fire/patches/fire-hardware/apply.sh
+    m -j8 libgui libmtkperf_client vendor.mediatek.hardware.mtkpower@1.2-service.fire
+    m -j8 bacon
+
+The patch helper also runs from patches/apply-patches.sh. It fetches
+only the 64-bit OS2.0.209.0.VMXMIXM libpowerhal.so from gadgetn1k's
+GitLab dump at 289bed2a, checks its pinned SHA-256, caches the original
+and applies the same tinyxml2-hos2 dependency fix as extract-files.py.
+For offline preparation set FIRE_POWERHAL_SOURCE to the original ELF.
+Keep local vendor binaries out of commits. Use a clean product output
+when switching services. The old boot/vendor-only rebuild misses system
+and possibly system_ext. Inspect the final package for obsolete init rc
+files and the old stub executable before device testing.
+
+Lineage libperfmgr is the only android.hardware.power.IPower/default.
+The combined Xiaomi service also registers IPower and is excluded.
+The Fire HIDL 1.2 IMtkPower and IMtkPerf service derives from Lineage
+hardware/mediatek 18ef5b3 and directly uses the OS2 backend for locks,
+scenario requests, app state and system information. The two optional
+callback registration APIs return EOPNOTSUPP. No independent MTK AIDL
+V2 server is advertised. Clients requiring AIDL only need separate work.
+The vendor perf client has HIDL fallback. Direct requests containing
+Lineage's foreground/top-app uclamp floors or GED margin are rejected
+to avoid competing writers. These nodes also stay out of MTK scenarios.
+
+Lineage GAME changes vendor.fire.fpsgo. MTKPower votes for resource
+0x02004300 while active and releases on exit. This is a global composer
+gate during GAME, not a per-PID allowlist. GAME_LOADING remains a separate
+timed request that depends on Android or the game signaling loading.
+No permanent CPU or GPU floor was added. libgui sends buffer events for
+app UIDs through the existing MediaTek proc_perfmgr policy. EGL is used
+as the SurfaceFlinger queue heuristic. Offscreen EGL producers may also
+match. The client uses the cached buffer ID and the 40-byte ioctl ABI.
+
+Validation performed outside a full Android checkout
+
+* Applied the hardware patch set twice to clean target files. Parsed BP
+  files with bpfmt and verified no duplicate XML control paths or empty
+  MTK scenarios. The power profile tests passed for both CPU variants.
+* Generated HIDL 1.2 and Android Power V2 NDK headers, compiled the
+  service objects for arm64, linked relocatably and checked all seven
+  backend exports. Compiled Client.cpp and the isolated FPSGO helper
+  with NDK r26 for arm and arm64. Full Soong linking, SELinux compilation,
+  VINTF compatibility and handset performance remain unverified.
+
+Hardware acceptance on a matching userdebug ROM
+
+    adb shell getprop init.svc.vendor.fire-mtkpower
+    adb shell service list | grep android.hardware.power.IPower
+    adb shell lshal | grep -E 'IMtkPower|IMtkPerf'
+    bash device/xiaomi/fire/tools/check-fire-game.sh
+    adb logcat -b all -d | grep -E 'GAME FPSGO|MTKPower backend|FPSGO open|FPSGO ioctl|avc: denied|CANNOT LINK'
+
+Start at home, launch a recognized game and return home within the
+30-second capture. Expect a single platform service, running MTKPower,
+a positive acquire handle, composer control 0/1/0 and a release. Check
+render threads and frame times in a repeatable scene. Restricted shell
+access to sysfs is inconclusive. Use a permitted userdebug trace to
+verify actual frame processing and DRAM requests. Check screen off/on,
+audio, camera, thermals and idle floors. No FPS gain is established yet.

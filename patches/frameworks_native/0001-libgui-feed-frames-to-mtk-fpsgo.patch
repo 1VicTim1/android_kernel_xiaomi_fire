@@ -11,7 +11,7 @@ index 6ceb2f9..9b8a928 100644
 +        default: [],
      }),
  }
- 
+
 diff --git a/libs/gui/Surface.cpp b/libs/gui/Surface.cpp
 index 237b274..14bad2c 100644
 --- a/libs/gui/Surface.cpp
@@ -19,7 +19,7 @@ index 237b274..14bad2c 100644
 @@ -74,8 +74,67 @@
  #include <unistd.h>
  #endif
- 
+
 +#if defined(MTK_FPSGO) && !defined(NO_BINDER) && defined(__ANDROID__)
 +#define FIRE_FPSGO
 +#include <atomic>
@@ -32,7 +32,7 @@ index 237b274..14bad2c 100644
 +#endif
 +
  namespace android {
- 
+
 +#ifdef FIRE_FPSGO
 +namespace {
 +// perf_ioctl.h, shared by arm and arm64. connectedAPI aliases start.
@@ -83,10 +83,10 @@ index 237b274..14bad2c 100644
 +
  using namespace com::android::graphics::libgui;
  using ui::Dataspace;
- 
+
 @@ -894,11 +953,22 @@ int Surface::dequeueBuffer(sp<GraphicBuffer>* buffer, int* fenceFd) {
      nsecs_t startTime = systemTime();
- 
+
      FrameEventHistoryDelta frameTimestamps;
 +#ifdef FIRE_FPSGO
 +    uint64_t fpsgoId;
@@ -105,7 +105,7 @@ index 237b274..14bad2c 100644
 +    fpsgo(kDequeue, fpsgoId, 0);
 +#endif
      mLastDequeueDuration = systemTime() - startTime;
- 
+
      if (result < 0) {
 @@ -1518,7 +1588,19 @@ status_t Surface::queueBufferImpl(const sp<GraphicBuffer>& buffer, const sp<Fenc
      // ->   implementation calls IGraphicBufferConsumer::acquire/release immediately
@@ -126,7 +126,7 @@ index 237b274..14bad2c 100644
 +#endif
      {
          Mutex::Autolock lock(mMutex);
- 
+
 @@ -2532,7 +2614,15 @@ int Surface::connect(int api, const sp<SurfaceListener>& listener, bool reportBu
          {
              std::scoped_lock _dl(mDebugMutex);
@@ -144,7 +144,7 @@ index 237b274..14bad2c 100644
  #ifdef MTK_GED_KPI
              mGedWndId = mId;
  #endif
-@@ -2632,6 +2722,12 @@ int Surface::disconnect(int api, IGraphicBufferProducer::DisconnectMode mode) {
+@@ -2632,5 +2722,11 @@ int Surface::disconnect(int api, IGraphicBufferProducer::DisconnectMode mode) {
      std::scoped_lock _dl(mDebugMutex);
      // Keep the old name in case we get subsequent calls, for logging.
      mDebugName = mDebugName + "-DISCONNECTED";
@@ -156,4 +156,3 @@ index 237b274..14bad2c 100644
 +#endif
      mId = 0;
      mIsConnected = false;
- 

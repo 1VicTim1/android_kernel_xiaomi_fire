@@ -30,7 +30,7 @@ Use this tree at device/xiaomi/fire. From the ROM root after sync, run:
 
     bash device/xiaomi/fire/patches/fire-hardware/apply.sh
 
-The existing patches/apply-patches.sh also runs this step. It checks both
+The existing patches/apply-patches.sh also runs this step. It checks the
 targets before editing and skips patches already in place. The device tree
 relies on vendor/etc/init/nfc-service-nxp.rc for board-specific NFC startup.
 
@@ -40,5 +40,10 @@ relies on vendor/etc/init/nfc-service-nxp.rc for board-specific NFC startup.
   name in the NXP prebuilt from heat to fire. The Git binary delta requires
   the matching blob. Use only with heat as NFC and fire as non-NFC.
 
-Rebuild vendorimage and bootimage after lunch with the fire-touch-6.12
-kernel branch. A prebuilt vendor image will not include these changes.
+* frameworks/native (crDroid 17.0) connects libgui to FPSGO V3.
+* The Fire HIDL service loads the OS2 MTKPower backend alongside Lineage
+  IPower. Preparation needs curl and patchelf and verifies the download.
+  See BUILD_NOTES.md for offline preparation and validation.
+
+Pair device-fire-17.0 with kernel branch 6.12. Build the full ROM after
+lunch. Boot and vendor alone cannot install the system libgui changes.
