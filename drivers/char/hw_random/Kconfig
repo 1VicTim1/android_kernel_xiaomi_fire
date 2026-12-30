@@ -588,6 +588,14 @@ config HW_RANDOM_ROCKCHIP
 
 	  If unsure, say Y.
 
+config HW_RANDOM_FIRE_SEC
+	bool "Xiaomi Fire MT6768 secure firmware RNG"
+	depends on ARM64 && ARCH_MEDIATEK && OF && HAVE_ARM_SMCCC
+	default y if FIRE_KEEP_BOOT_RESOURCES
+	help
+	  Register the MT6768 firmware RNG using the stock Fire device tree.
+	  Build this in so the RNG is available before Android init.
+
 endif # HW_RANDOM
 
 config UML_RANDOM
