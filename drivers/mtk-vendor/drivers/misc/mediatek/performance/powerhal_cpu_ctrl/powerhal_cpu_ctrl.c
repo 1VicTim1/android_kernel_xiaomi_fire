@@ -812,7 +812,7 @@ static int __init powerhal_cpu_ctrl_init(void)
 	/* Fire has two shared policies. Use the actual hardware maximum, not
 	 * a duplicate sorted OPP table or the current thermal limit.
 	 */
-	if (num_possible_cpus() != CORE_MAX || nr_cpu_ids > CORE_MAX)
+	if (num_possible_cpus() != CORE_MAX || cpumask_last(cpu_possible_mask) >= CORE_MAX)
 		return -ENODEV;
 
 	for_each_possible_cpu(cpu) {
