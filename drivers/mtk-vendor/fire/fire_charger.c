@@ -73,6 +73,9 @@ static struct {
 	unsigned int retries;
 	atomic_t irq_pending;
 	bool ready;
+	bool high_rp;
+	struct delayed_work rp_expiry;
+	unsigned long rp_until;
 } fire_chg;
 
 int fire_charger_get(struct fire_charger_state *st)
@@ -94,11 +97,41 @@ static void fire_chg_notify(const char *name)
 	}
 }
 
-/*
- * Only confirmed BC1.2 charging ports permit the board's higher limit.
- * Never raise a lower limit selected by the chip on an unknown port.
- */
-static int fire_set_input_limit(unsigned int type, int *limit_ma)
+/* Drop the Type-C vote even if the controller stops reporting. */
+static void fire_rp_expire(struct work_struct *work)
+{
+	unsigned long now;
+
+	guard(mutex)(&fire_chg_lock);
+	now = jiffies;
+	if (!fire_chg.high_rp)
+		return;
+	if (time_before(now, fire_chg.rp_until)) {
+		mod_delayed_work(system_wq, &fire_chg.rp_expiry,
+				 fire_chg.rp_until - now);
+		return;
+	}
+	fire_chg.high_rp = false;
+	mod_delayed_work(system_wq, &fire_chg.work, 0);
+}
+
+#if IS_BUILTIN(CONFIG_FIRE_CHARGER)
+void fire_charger_typec_current(bool high)
+{
+	guard(mutex)(&fire_chg_lock);
+	fire_chg.rp_until = jiffies + msecs_to_jiffies(90);
+	if (high == fire_chg.high_rp)
+		return;
+	fire_chg.high_rp = high;
+	if (fire_chg.ready && high)
+		mod_delayed_work(system_wq, &fire_chg.rp_expiry, msecs_to_jiffies(90));
+	if (fire_chg.ready)
+		mod_delayed_work(system_wq, &fire_chg.work, 0);
+}
+#endif
+
+/* Even a 3 A Rp advertisement is subject to the 1.5 A board ceiling. */
+static int fire_set_input_limit(unsigned int type, bool high_rp, int *limit_ma)
 {
 	unsigned int reg, old, target;
 	int ret;
@@ -108,7 +141,7 @@ static int fire_set_input_limit(unsigned int type, int *limit_ma)
 		return ret;
 	old = FIELD_GET(REG00_IINLIM, reg);
 	target = min(fire_chg.iinlim, (1500U - 100) / 50);
-	if (type != 2 && type != 3)
+	if (type != 2 && type != 3 && !high_rp)
 		target = min3(old, target, (500U - 100) / 50);
 	if (target != old) {
 		ret = regmap_update_bits(fire_chg.map, REG00, REG00_IINLIM,
@@ -130,14 +163,18 @@ static void fire_chg_update(void)
 {
 	struct fire_charger_state st = {};
 	unsigned int r0b, r0c, r0e, r11, r12;
-	bool cable, usb_changed, changed;
+	bool cable, usb_changed, changed, high_rp;
 
 	if (regmap_read(fire_chg.map, REG0B, &r0b) ||
 	    regmap_read(fire_chg.map, REG0C, &r0c) ||
 	    regmap_read(fire_chg.map, REG0E, &r0e) ||
 	    regmap_read(fire_chg.map, REG11, &r11) ||
-	    regmap_read(fire_chg.map, REG12, &r12))
+	    regmap_read(fire_chg.map, REG12, &r12)) {
+		/* Do not leave an elevated budget on unreadable charger status. */
+		if (fire_set_input_limit(0, false, NULL))
+			pr_warn_ratelimited("fire-charger: input fallback failed\n");
 		return;
+	}
 
 	st.vbus_type = FIELD_GET(REG0B_VBUS_STAT, r0b);
 	st.chrg_stat = FIELD_GET(REG0B_CHRG_STAT, r0b);
@@ -148,8 +185,15 @@ static void fire_chg_update(void)
 	st.vbus_mv = st.online ? 2600 + 100 * FIELD_GET(REG11_VBUSV, r11) : 0;
 	st.ichg_ma = 50 * FIELD_GET(REG12_ICHGR, r12);
 
-	/* Reset the ceiling on disconnect too, before the next detection. */
-	if (fire_set_input_limit(st.online ? st.vbus_type : 0,
+	/* Only use Type-C current on a powered 5 V input with no fault. */
+	mutex_lock(&fire_chg_lock);
+	if (!st.online || time_after_eq(jiffies, fire_chg.rp_until))
+		fire_chg.high_rp = false;
+	high_rp = fire_chg.high_rp && !st.faults &&
+		  (r0b & REG0B_PG_STAT) && (r11 & REG11_VBUS_GD) &&
+		  st.vbus_mv >= 4500 && st.vbus_mv <= 5500;
+	mutex_unlock(&fire_chg_lock);
+	if (fire_set_input_limit(st.online ? st.vbus_type : 0, high_rp,
 				 st.online ? &st.input_limit_ma : NULL))
 		pr_warn_ratelimited("fire-charger: cannot verify input limit\n");
 
@@ -173,6 +217,8 @@ static void fire_chg_update(void)
 	if (cable && st.online)
 		__pm_stay_awake(fire_chg.ws);
 	fire_chg.st = st;
+	if (!fire_chg.ready && fire_chg.high_rp)
+		mod_delayed_work(system_wq, &fire_chg.rp_expiry, msecs_to_jiffies(90));
 	fire_chg.ready = true;
 	mutex_unlock(&fire_chg_lock);
 
@@ -304,7 +350,7 @@ static int fire_chg_probe(struct i2c_client *client)
 	/* watchdog off first, so the limits stay */
 	ret = regmap_update_bits(fire_chg.map, REG07, REG07_WATCHDOG, 0);
 	fire_chg.iinlim = (ilim - 100) / 50;
-	ret = ret ?: fire_set_input_limit(0, NULL);
+	ret = ret ?: fire_set_input_limit(0, false, NULL);
 	ret = ret ?: regmap_update_bits(fire_chg.map, REG04, REG04_ICHG,
 					FIELD_PREP(REG04_ICHG, ichg / 64));
 	ret = ret ?: regmap_update_bits(fire_chg.map, REG06, REG06_VREG,
@@ -324,6 +370,7 @@ static int fire_chg_probe(struct i2c_client *client)
 	if (!fire_chg.ws)
 		return -ENOMEM;
 	INIT_DELAYED_WORK(&fire_chg.work, fire_chg_work);
+	INIT_DELAYED_WORK(&fire_chg.rp_expiry, fire_rp_expire);
 	fire_chg_update();
 	ret = fire_chg_request_irq(client);
 	if (ret)

@@ -5,6 +5,8 @@
 #include <linux/usb/typec.h>
 #include <linux/workqueue.h>
 
+#include "fire_charger.h"
+
 #define TCPC_VENDOR_ID		0x00
 #define TCPC_ALERT		0x10
 #define TCPC_ROLE_CTRL		0x1A
@@ -15,6 +17,8 @@
 #define TCPC_CC_STATUS_CC1_MASK	0x03
 #define TCPC_CC_STATUS_CC2_SHIFT 2
 #define TCPC_CC_STATUS_CC2_MASK	0x0C
+#define TCPC_CC_STATUS_TOGGLING BIT(5)
+#define TCPC_POWER_INVALID (BIT(7) | BIT(6) | BIT(4))
 #define TCPC_CC_STATUS_TERM	BIT(4)
 #define TCPC_POWER_VBUS_PRES	BIT(2)
 
@@ -26,7 +30,53 @@ struct fire_husb311 {
 	enum typec_orientation orientation;
 	enum typec_role role;
 	bool initialized;
+	enum typec_pwr_opmode mode;
+	enum typec_pwr_opmode candidate;
+	u8 rp_cc;
 };
+
+/* TCPCI CC_STATUS codes describe Rp only when presenting Rd as a sink. */
+static enum typec_pwr_opmode fire_rp_mode(int cc, int pwr)
+{
+	int a = cc & TCPC_CC_STATUS_CC1_MASK;
+	int b = (cc & TCPC_CC_STATUS_CC2_MASK) >> TCPC_CC_STATUS_CC2_SHIFT;
+
+	if (cc < 0 || pwr < 0 || (cc & TCPC_CC_STATUS_TOGGLING) ||
+	    !(cc & TCPC_CC_STATUS_TERM) || !(pwr & TCPC_POWER_VBUS_PRES) ||
+	    (pwr & TCPC_POWER_INVALID) || (!!a == !!b))
+		return TYPEC_PWR_MODE_USB;
+
+	switch (a | b) {
+	case 2:
+		return TYPEC_PWR_MODE_1_5A;
+	case 3:
+		return TYPEC_PWR_MODE_3_0A;
+	default:
+		return TYPEC_PWR_MODE_USB;
+	}
+}
+
+static void fire_update_rp(struct fire_husb311 *chip, int cc, int pwr)
+{
+	enum typec_pwr_opmode mode = fire_rp_mode(cc, pwr);
+
+	/* Require two consecutive samples to raise, drop on the first loss. */
+	if (mode && cc != chip->rp_cc) {
+		chip->rp_cc = cc;
+		chip->candidate = mode;
+		mode = TYPEC_PWR_MODE_USB;
+	} else {
+		chip->candidate = mode;
+		if (!mode)
+			chip->rp_cc = 0;
+	}
+	if (mode || mode != chip->mode)
+		fire_charger_typec_current(mode != TYPEC_PWR_MODE_USB);
+	if (mode != chip->mode) {
+		chip->mode = mode;
+		typec_set_pwr_opmode(chip->port, mode);
+	}
+}
 
 static void fire_husb311_update(struct fire_husb311 *chip)
 {
@@ -43,6 +93,7 @@ static void fire_husb311_update(struct fire_husb311 *chip)
 
 	cc = i2c_smbus_read_byte_data(chip->client, TCPC_CC_STATUS);
 	pwr = i2c_smbus_read_byte_data(chip->client, TCPC_POWER_STATUS);
+	fire_update_rp(chip, cc, pwr);
 	if (cc < 0 || pwr < 0)
 		return;
 
@@ -107,7 +158,8 @@ static void fire_husb311_poll(struct work_struct *work)
 {
 	struct fire_husb311 *chip = container_of(work, struct fire_husb311, poll_work.work);
 	fire_husb311_update(chip);
-	schedule_delayed_work(&chip->poll_work, msecs_to_jiffies(300));
+	schedule_delayed_work(&chip->poll_work,
+			      msecs_to_jiffies(chip->candidate ? 30 : 300));
 }
 
 static int fire_husb311_probe(struct i2c_client *client)
@@ -143,7 +195,8 @@ static int fire_husb311_probe(struct i2c_client *client)
 
 	INIT_DELAYED_WORK(&chip->poll_work, fire_husb311_poll);
 	fire_husb311_update(chip);
-	schedule_delayed_work(&chip->poll_work, msecs_to_jiffies(300));
+	schedule_delayed_work(&chip->poll_work,
+			      msecs_to_jiffies(chip->candidate ? 30 : 300));
 
 	dev_info(&client->dev, "HUSB311 Type-C port registered (vid=0x%04x)\n", vid);
 	return 0;
@@ -153,6 +206,7 @@ static void fire_husb311_remove(struct i2c_client *client)
 {
 	struct fire_husb311 *chip = i2c_get_clientdata(client);
 	cancel_delayed_work_sync(&chip->poll_work);
+	fire_charger_typec_current(false);
 	if (chip->partner)
 		typec_unregister_partner(chip->partner);
 	typec_unregister_port(chip->port);

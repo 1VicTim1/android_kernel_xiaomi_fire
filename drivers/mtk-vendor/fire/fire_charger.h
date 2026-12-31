@@ -20,6 +20,12 @@ static inline int fire_charger_get(struct fire_charger_state *st)
 }
 #endif
 
+#if IS_BUILTIN(CONFIG_FIRE_CHARGER)
+void fire_charger_typec_current(bool high);
+#else
+static inline void fire_charger_typec_current(bool high) { }
+#endif
+
 /* fire_gauge.c: MT6358 coulomb counter */
 int fire_gauge_read(int *ma, int *car_01mah);
 int fire_gauge_soc_load(void);

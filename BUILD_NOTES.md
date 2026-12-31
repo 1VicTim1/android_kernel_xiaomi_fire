@@ -638,3 +638,24 @@ mock bases 0, 512 and 1024. Rebuilt arm64 ECCCI and checked partial
 link with AUXADC and board thermal. Verify both SIM slots, LTE attachment,
 mobile data and airplane-mode recovery. Actual RPC mix on a failing boot
 is unknown. Neither this nor ADC trim proves the cause of the HS2 timeout.
+
+### HUSB311 Type-C current on Fire
+
+The previous SYV690 policy capped a type 5 input at 500 mA even when
+the USB-C source advertised 1.5 A or 3 A. On the built-in Fire target,
+accept two matching sink Rp samples on one CC pin with VBUS present.
+Require PG, VBUS_GD, no charger fault and 4.5–5.5 V for this additional
+path. Keep the 1500 mA and DT ceilings. Default USB and unknown sources
+without a valid Rp vote retain the previous policy. No PD negotiation,
+DP/DM switching, charge voltage or thermal settings changed.
+
+HUSB311 polls every 30 ms during elevated Rp instead of 300 ms. A loss
+or read error revokes the vote, with a 90 ms delayed-work fallback for
+missing updates. Verify timing and overhead on hardware.
+
+ARM64 fire_husb311, fire_charger and fire_battery objects and all six
+scripts/fire-test-*.py passed. Test both cable orientations, cold plug,
+C-to-C to laptop swap, USB data, suspend and detach. Compare a USB meter
+with /sys/class/typec/port0/power_operation_mode, usb/input_current_limit
+and signed battery/current_now under /sys/class/power_supply. Verify
+return to <=500000 uA on a default USB type 5 source. No device test yet.
