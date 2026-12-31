@@ -241,6 +241,14 @@ static void fire_md1_unprepare(struct clk_hw *hw)
 	fire_md1_rmw(con, 0, MD1_SRAM_PDN);
 	fire_md1_rmw(con, PWR_ON, 0);
 	fire_md1_rmw(con, PWR_ON_2ND, 0);
+
+	/* Wait for both MD1 acknowledgements before a subsequent restart. */
+	if (readl_poll_timeout(m->spm + SPM_PWR_STATUS, v,
+			       !(v & MD1_PWR_STA) &&
+			       !(readl(m->spm + SPM_PWR_STATUS_2ND) & MD1_PWR_STA),
+			       10, 100000))
+		pr_err("fire-md1: power off ack timeout (%#x %#x)\n", v,
+		       readl(m->spm + SPM_PWR_STATUS_2ND));
 }
 
 static int fire_md1_is_prepared(struct clk_hw *hw)
