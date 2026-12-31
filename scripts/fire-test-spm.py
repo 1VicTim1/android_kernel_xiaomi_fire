@@ -29,7 +29,9 @@ struct device_node { unsigned type, count, rates[8]; };
 struct arm_smccc_res { unsigned long a0; };
 static struct device_node dt;
 static unsigned calls, selected, fail_at;
-static bool devfreq;
+static bool devfreq, vscp;
+#define IS_ENABLED(config) (config)
+#define fire_register_vscp(dev,base) (vscp=true)
 #define __iomem
 #define module_param(...)
 #define MODULE_PARM_DESC(...)
@@ -74,12 +76,13 @@ static void check(unsigned type,unsigned rate,unsigned count,int idx,bool want_d
     struct platform_device p = {};
     dt=(struct device_node){type,count,{rate,2400,1534,99,88,77,66,55}};
     if (type==3) {dt.rates[1]=1534; dt.rates[2]=1200;}
-    devfreq=false;
+    devfreq=vscp=false;
     calls=0;
     assert(mtk_dvfsrc_stub_probe(&p)==0);
     assert(calls==(idx<0?0:6));
     if (idx>=0) assert(selected==(unsigned)idx);
     assert(devfreq==want_devfreq);
+    assert(vscp==(CONFIG_FIRE_SCP_CM4 && idx>=0 && !fail_at));
     if (!start) assert(!strcmp(fire_spm_status,"disabled"));
     else if (idx<0) assert(!strncmp(fire_spm_status,"skipped ",8));
     else {
@@ -112,7 +115,8 @@ int main(void) {
 """
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / 'probe'
-    subprocess.run(['cc', '-std=gnu11', '-Werror', '-x', 'c', '-', '-o', exe],
-                   input=code, text=True, check=True)
-    subprocess.run([exe], check=True)
-print('PASS: Fire SPM profiles, SMC order, bad DT, overrides, devfreq gating')
+    for cm4 in (0, 1):
+        subprocess.run(['cc', '-std=gnu11', '-Werror', f'-DCONFIG_FIRE_SCP_CM4={cm4}',
+                        '-x', 'c', '-', '-o', exe], input=code, text=True, check=True)
+        subprocess.run([exe], check=True)
+print('PASS: Fire SPM profiles, SMC order, bad DT, overrides, devfreq and CM4 VSCP gating')

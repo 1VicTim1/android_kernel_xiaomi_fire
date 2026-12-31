@@ -657,9 +657,12 @@ comparison and should not be collapsed into a claim that one interface owns
 all VMODEM changes.
 
 In `dvfsrc-opp-mt6768.ko`, probe queries the three DRAM frequency steps and
-passes them to SMCCC service `0xC200022A` with subcommand 16, then selects an
+passes them to SMCCC service `0xC2000506` with subcommand 16, then selects an
 SPM profile from DDR type and the first frequency and requests SPM DVFSRC init
-with subcommand 0. Probe does not check the SMC return before returning
+via `0xC200022A` with subcommand 0. At offset 0x54 the frequency loop adds
+0x2dc to the base service ID before the call at 0x6c. The profile call at
+0x138 uses the unmodified ID. Run scripts/fire-test-spm.py to check both
+service IDs and VSCP registration with CM4 disabled and enabled. Probe does not check the SMC return before returning
 success. Unsupported type/rate combinations leave profile `-1`, which is
 still passed to firmware. This is a confirmed defensive gap in the 6.6
 binary, not proof that Fire's supported DRAM table takes that path. The 6.12
