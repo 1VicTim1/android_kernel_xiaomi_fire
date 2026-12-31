@@ -627,3 +627,14 @@ arm64 ADC/board thermal/ECCCI builds and partial link passed. On hardware
 compare fire-auxadc, board temperatures, MD1 HS2 and LTE on both units.
 The earlier 658 mV sample was already above the 100 mV phone threshold.
 This corrects precision and calibration without assuming a specific RF ID.
+
+### MD1 GPIO RPC on dynamic pinctrl bases
+Fire DTBO fragment 47 maps FDD straps 37/36/20/24 and SIM hotplug
+47/46 as chip offsets. Paris pinctrl uses a dynamic Linux base. Resolve
+numeric MD requests through gpio_usage_mapping; combined name/value
+queries already have Linux GPIOs. Unmapped MD offsets return FS_FUNC_FAIL.
+Run python3 scripts/fire-test-md-gpio.py. Both RPC formats passed with
+mock bases 0, 512 and 1024. Rebuilt arm64 ECCCI and checked partial
+link with AUXADC and board thermal. Verify both SIM slots, LTE attachment,
+mobile data and airplane-mode recovery. Actual RPC mix on a failing boot
+is unknown. Neither this nor ADC trim proves the cause of the HS2 timeout.

@@ -104,9 +104,32 @@ static struct gpio_item gpio_mapping_table[] = {
 		"GPIO_SIM1_SCLK",},
 };
 
+/*
+ * GET_GPIO_NUM returns the pin offset seen by MD1. Linux assigns the
+ * pinctrl chip a dynamic base, so resolve numeric requests through the
+ * same DT mapping as name queries. Combined name/value requests already
+ * have a Linux GPIO and must not be translated twice.
+ */
 static int get_md_gpio_val(unsigned int num)
 {
-	return gpio_get_value(num);
+	struct device_node *node __free(device_node) =
+		of_find_compatible_node(NULL, NULL, "mediatek,gpio_usage_mapping");
+	struct property *prop;
+	u32 pin;
+	int gpio;
+
+	if (!node)
+		return FS_FUNC_FAIL;
+	for_each_property_of_node(node, prop) {
+		if (strncmp(prop->name, "GPIO_", 5) && strncmp(prop->name, "GPIO-", 5))
+			continue;
+		if (of_property_read_u32_index(node, prop->name, 1, &pin) || pin != num)
+			continue;
+		gpio = of_get_named_gpio(node, prop->name, 0);
+		if (gpio >= 0)
+			return gpio_get_value(gpio);
+	}
+	return FS_FUNC_FAIL;
 }
 
 static int get_md_adc_val(__attribute__((unused))unsigned int num)
@@ -136,7 +159,8 @@ static char *md_gpio_name_convert(char *gpio_name, unsigned int len, enum name_c
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(gpio_mapping_table); i++) {
-		if (!strncmp(gpio_name, gpio_mapping_table[i].gpio_name_from_md, len)) {
+		if (strlen(gpio_mapping_table[i].gpio_name_from_md) == len &&
+		    !strncmp(gpio_name, gpio_mapping_table[i].gpio_name_from_md, len)) {
 			switch (style) {
 				case NAME_CONVERT_STYLE_UNDER_LINE:
 					return gpio_mapping_table[i].gpio_under_line_name_from_dts;
@@ -170,55 +194,34 @@ static int get_gpio_id_from_dt(struct device_node *node,
 	return gpio_id;
 }
 
-static int get_md_gpio_info(char *gpio_name,
-	unsigned int len, int *md_view_gpio_id)
+static int get_md_gpio_info(char *gpio_name, unsigned int len, int *md_view_gpio_id)
 {
-	struct device_node *node = of_find_compatible_node(NULL, NULL,
-		"mediatek,gpio_usage_mapping");
-	int gpio_id = -1;
+	struct device_node *node __free(device_node) =
+		of_find_compatible_node(NULL, NULL, "mediatek,gpio_usage_mapping");
 	char *name;
+	int gpio;
 
-	if (len >= 4096) {
-		CCCI_NORMAL_LOG(0, RPC,
-			"MD GPIO name length abnoremal(%d)\n", len);
-		return gpio_id;
-	}
-
-	if (!node) {
-		CCCI_NORMAL_LOG(0, RPC,
-			"MD_USE_GPIO is not set in device tree,need to check?\n");
-		return gpio_id;
-	}
-
+	if (!node || !len || len >= 4096)
+		return -EINVAL;
+	len = strnlen(gpio_name, len);
+	if (!len)
+		return -EINVAL;
 	name = md_gpio_name_convert(gpio_name, len, NAME_CONVERT_STYLE_MID_LINE);
 	if (name) {
-		gpio_id = get_gpio_id_from_dt(node, name, md_view_gpio_id);
-		if(gpio_id >= 0)
-			return gpio_id;
-
-		//try to find gpio name with under line style
-		name = NULL;
+		gpio = get_gpio_id_from_dt(node, name, md_view_gpio_id);
+		if (gpio >= 0)
+			return gpio;
 		name = md_gpio_name_convert(gpio_name, len, NAME_CONVERT_STYLE_UNDER_LINE);
-		if (name) {
+		if (name)
 			return get_gpio_id_from_dt(node, name, md_view_gpio_id);
-		}
 	}
 
-	if (gpio_name[len-1] != 0) {
-		name = kmalloc(len + 1, GFP_KERNEL);
-		if (name) {
-			memcpy(name, gpio_name, len);
-			name[len] = 0;
-			gpio_id = get_gpio_id_from_dt(node, name, md_view_gpio_id);
-			kfree(name);
-			return gpio_id;
-		}
-		CCCI_BOOTUP_LOG(0, RPC,
-			"alloc memory fail for gpio with size:%d\n", len);
-		return gpio_id;
-	}
-	gpio_id = get_gpio_id_from_dt(node, gpio_name, md_view_gpio_id);
-	return gpio_id;
+	name = kmemdup_nul(gpio_name, len, GFP_KERNEL);
+	if (!name)
+		return -ENOMEM;
+	gpio = get_gpio_id_from_dt(node, name, md_view_gpio_id);
+	kfree(name);
+	return gpio;
 }
 
 static int get_dram_type_clk(int *clk, int *type)
@@ -474,11 +477,11 @@ static void ccci_rpc_get_gpio_adc(struct ccci_rpc_gpio_adc_intput *input,
 		for (i = 0; i < GPIO_MAX_COUNT; i++) {
 			if (input->gpioValidPinMask & (1 << i)) {
 				num = get_md_gpio_info(input->gpioPinName[i],
-						strlen(input->gpioPinName[i]),
+						sizeof(input->gpioPinName[i]),
 						&md_val);
 				if (num >= 0) {
 					output->gpioPinNum[i] = md_val;
-					val = get_md_gpio_val(num);
+					val = gpio_get_value(num);
 					output->gpioPinValue[i] = val;
 				}
 			}
@@ -489,7 +492,7 @@ static void ccci_rpc_get_gpio_adc(struct ccci_rpc_gpio_adc_intput *input,
 				if (input->gpioValidPinMask & (1 << i)) {
 					num = get_md_gpio_info(
 					input->gpioPinName[i],
-					strlen(input->gpioPinName[i]), &md_val);
+					sizeof(input->gpioPinName[i]), &md_val);
 					if (num >= 0)
 						output->gpioPinNum[i] = md_val;
 				}
@@ -552,11 +555,11 @@ static void ccci_rpc_get_gpio_adc_v2(struct ccci_rpc_gpio_adc_intput_v2 *input,
 		for (i = 0; i < GPIO_MAX_COUNT_V2; i++) {
 			if (input->gpioValidPinMask & (1 << i)) {
 				num = get_md_gpio_info(input->gpioPinName[i],
-						strlen(input->gpioPinName[i]),
+						sizeof(input->gpioPinName[i]),
 						&md_val);
 				if (num >= 0) {
 					output->gpioPinNum[i] = md_val;
-					val = get_md_gpio_val(num);
+					val = gpio_get_value(num);
 					output->gpioPinValue[i] = val;
 				}
 			}
@@ -567,7 +570,7 @@ static void ccci_rpc_get_gpio_adc_v2(struct ccci_rpc_gpio_adc_intput_v2 *input,
 				if (input->gpioValidPinMask & (1 << i)) {
 					num = get_md_gpio_info(
 						input->gpioPinName[i],
-						strlen(input->gpioPinName[i]),
+						sizeof(input->gpioPinName[i]),
 						&md_val);
 					if (num >= 0)
 						output->gpioPinNum[i] = md_val;
@@ -778,7 +781,7 @@ static void ccci_rpc_work_helper(struct port_t *port, struct rpc_pkt *pkt,
 				goto err1;
 			}
 
-			name = kmalloc(length, GFP_KERNEL);
+			name = kmemdup_nul(pkt[0].buf, length, GFP_KERNEL);
 			if (name == NULL) {
 				CCCI_ERROR_LOG(0, RPC,
 				"Fail alloc Mem for [0x%X]!\n",
@@ -786,9 +789,6 @@ static void ccci_rpc_work_helper(struct port_t *port, struct rpc_pkt *pkt,
 				tmp_data[0] = FS_ERROR_RESERVED;
 				goto err1;
 			} else {
-				memcpy(name, (unsigned char *)(pkt[0].buf),
-				length);
-
 				if (p_rpc_buf->op_id ==
 					IPC_RPC_GET_TDD_EINT_NUM_OP) {
 					get_num = get_td_eint_info(name,
