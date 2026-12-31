@@ -596,3 +596,19 @@ until reboot. A disabled/skipped probe is labelled explicitly. A step
 return code is meaningful only if sent=1. No SMC arguments changed.
 The arm64 object and scripts/fire-test-spm.py passed, including injected
 failures at all six firmware calls.
+
+### Pair the first MT6768 MD1 handshake across devices
+Run bash scripts/fire-hs2-pair.sh with one authorized device at a time
+and compare the same kernel and vendor build on both phones. The read-only
+md1_boot attribute on mddriver preserves the first attempt through READY,
+failure or abort. Times are monotonic microseconds. The SPM_DVS_LEVEL
+field at sleep + 0x6b4 bits 23..16 matches Xiaomi fire-t-oss and the k68
+6.6 header. Treat this as a raw level. Negative values mean unavailable
+or read error. The PMIC samples are sequential register reads, not a
+simultaneous measurement. READY is sampled before post-start PMIC sync.
+No SPM writes, forced READY, VMODEM changes or timeout extensions.
+Compare spm_boot, active/programmed selectors, enable state and radio
+registration. A matching 500 mV sample with READY would weaken the
+voltage-only hypothesis. Check CCIF control and FS/RPC logs independently.
+The arm64 ECCCI built-in archive and partial link passed. Script syntax
+and mocked adb collection passed. Hardware validation is pending.

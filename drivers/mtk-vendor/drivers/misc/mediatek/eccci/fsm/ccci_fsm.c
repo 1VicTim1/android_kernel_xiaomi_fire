@@ -1469,7 +1469,7 @@ static void md1_sample_early(struct work_struct *work)
 			break;
 		scnprintf(stage, sizeof(stage), "HS1+%lldus target=%ums",
 			  ktime_us_delta(ktime_get(), sample->sent), deadlines_ms[i]);
-		md1_log_boot_voltage(stage);
+		md1_log_boot_voltage(stage, false);
 	}
 	kfree(sample);
 }
@@ -1492,6 +1492,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	static const unsigned int samples_ms[] = { 250, 500, 1000, 5000 };
 	unsigned int sample = 0;
 	ktime_t hs1_sent = 0;
+	const char *failure = "start failed";
 	int count = 0, user_exit = 0, hs1_got = 0, hs2_got = 0;
 	struct ccci_fsm_event *event = NULL;
 	struct ccci_fsm_event  *next = NULL;
@@ -1561,6 +1562,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	if (ret)
 		goto fail;
 	ctl->boot_count++;
+	failure = "HS1 timeout";
 	count = 0;
 	while (count < BOOT_TIMEOUT/EVENT_POLL_INTEVAL && !needforcestop) {
 		spin_lock_irqsave(&ctl->event_lock, flags);
@@ -1580,15 +1582,18 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 						event->length, ret);
 				fsm_finish_event(ctl, event);
 				spin_unlock_irqrestore(&ctl->event_lock, flags);
+				failure = "HS1 prepare failed";
 				if (ret)
 					goto fail;
 				ccci_md_dump_info(DUMP_MD_BOOTUP_STATUS, NULL, 0);
-				md1_log_boot_voltage("HS1");
+				md1_log_boot_voltage("HS1", false);
 				/* this API would alloc skb */
+				failure = "HS1 send failed";
 				ret = ccci_md_send_runtime_data();
 				CCCI_NORMAL_LOG(0, FSM, "send runtime data %d\n", ret);
 				if (ret)
 					goto fail;
+				failure = "HS2 timeout";
 				hs1_sent = ktime_get();
 				md1_sample_start(hs1_sent);
 				sample = 0;
@@ -1605,7 +1610,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		spin_unlock_irqrestore(&ctl->event_lock, flags);
 		if (fsm_check_for_ee(ctl, 0)) {
 			CCCI_ERROR_LOG(0, FSM, "early exception detected\n");
-			goto fail_ee;
+			goto abort_start;
 		}
 		if (hs2_got)
 			goto success;
@@ -1613,7 +1618,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 			unsigned int elapsed = ktime_ms_delta(ktime_get(), hs1_sent);
 
 			if (elapsed >= samples_ms[sample]) {
-				md1_log_boot_voltage("waiting for HS2");
+				md1_log_boot_voltage("waiting for HS2", false);
 				if (samples_ms[sample] >= 1000)
 					ccif_check_hs2(elapsed);
 				sample++;
@@ -1627,14 +1632,18 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		msleep(EVENT_POLL_INTEVAL);
 	}
 	if (needforcestop)
-		goto fail_ee;
+		goto abort_start;
 	/* 4. check result, finish command */
 fail:
+	md1_log_boot_voltage(failure, true);
 	if (hs1_got)
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS2_TIMEOUT);
 	else
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS1_TIMEOUT);
-fail_ee:
+	goto cleanup_failed;
+abort_start:
+	md1_log_boot_voltage("aborted", true);
+cleanup_failed:
 	ccci_md_post_start(false);
 	fsm_finish_command(ctl, cmd, -1);
 	goto release;
@@ -1642,6 +1651,7 @@ fail_ee:
 success:
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_READY;
+	md1_log_boot_voltage("HS2 READY", true);
 	ccci_md_post_start(true);
 	fsm_finish_command(ctl, cmd, 1);
 release:

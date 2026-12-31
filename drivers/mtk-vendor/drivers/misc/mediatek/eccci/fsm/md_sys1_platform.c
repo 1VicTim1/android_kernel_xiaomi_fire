@@ -429,6 +429,46 @@ static void md_cd_dump_debug_register(struct ccci_modem *md, bool isr_skip_dump)
 	atomic_set(&reg_dump_ongoing, 0);
 }
 
+/* MT6768 SPM_DVS_LEVEL, as in the Xiaomi 4.19 and 6.6 k68 headers.
+ * Bits 23:16 are a firmware level, not a voltage in microvolts.
+ */
+#define FIRE_SPM_DVS_LEVEL 0x6b4
+static void __iomem *fire_dvs;
+static DEFINE_MUTEX(fire_sample_lock);
+static char fire_first_boot[2048];
+static size_t fire_used;
+static bool fire_complete;
+
+static ssize_t md1_boot_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	guard(mutex)(&fire_sample_lock);
+	return sysfs_emit(buf, "%s", fire_used ? fire_first_boot : "pending\n");
+}
+static DEVICE_ATTR_RO(md1_boot);
+
+static struct attribute *fire_md_attrs[] = {
+	&dev_attr_md1_boot.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(fire_md);
+
+static void fire_map_spm(struct device *dev)
+{
+	struct device_node *np;
+	struct resource res;
+
+	if (ap_plat_info != 6768 || md_cd_plat_val_ptr.md_gen != 6293)
+		return;
+	np = of_find_compatible_node(NULL, NULL, "mediatek,sleep");
+	if (!np)
+		return;
+	if (!of_address_to_resource(np, 0, &res) && res.start == 0x10006000 &&
+	    resource_size(&res) >= FIRE_SPM_DVS_LEVEL + sizeof(u32))
+		fire_dvs = devm_ioremap(dev, res.start + FIRE_SPM_DVS_LEVEL, sizeof(u32));
+	of_node_put(np);
+}
+
 static void md1_pmic_setting_init(struct platform_device *plat_dev)
 {
 	int idx, ret = 0;
@@ -1068,6 +1108,7 @@ static int md_start_platform(struct ccci_modem *md)
 	if ((md->per_md_data.config.setting&MD_SETTING_FIRST_BOOT) == 0)
 		return 0;
 	md_cd_io_remap_md_side_register(md);
+	fire_map_spm(&md->plat_dev->dev);
 	md1_pmic_setting_init(md->plat_dev);
 
 	if (ap_plat_info == 6989)
@@ -1808,15 +1849,19 @@ static void md1_watch_start(void)
 }
 #endif
 
-void md1_log_boot_voltage(const char *stage)
+void md1_log_boot_voltage(const char *stage, bool final)
 {
-	int i;
+	int i, active_uv = -ENODATA, enabled = -ENODATA, target_uv = -ENODATA;
+	int spm = -ENODATA;
+	s64 us = ktime_to_us(ktime_get());
+
+	if (fire_dvs)
+		spm = (readl(fire_dvs) >> 16) & 0xff;
 
 	for (i = 0; i < ARRAY_SIZE(md_reg_table); i++) {
 		struct regulator *reg = md_reg_table[i].reg_ref;
 		struct regmap *map;
 		unsigned int addr, mask, raw;
-		int target_uv = -ENODATA;
 
 		if (IS_ERR_OR_NULL(reg) || strcmp(md_reg_table[i].reg_name, "md-vmodem"))
 			continue;
@@ -1829,19 +1874,27 @@ void md1_log_boot_voltage(const char *stage)
 		    mask && !regmap_read(map, addr, &raw))
 			target_uv = regulator_list_voltage(reg, (raw & mask) >> __ffs(mask));
 
-		CCCI_NORMAL_LOG(0, TAG,
-			"MD1 boot %s VMODEM=%d uV enabled=%d programmed_uV=%d\n",
-			stage, regulator_get_voltage(reg), regulator_is_enabled(reg), target_uv);
+		active_uv = regulator_get_voltage(reg);
+		enabled = regulator_is_enabled(reg);
 		break;
 	}
+	CCCI_NORMAL_LOG(0, TAG,
+		"MD1 boot %s VMODEM=%d uV enabled=%d programmed_uV=%d spm_level=%d\n",
+		stage, active_uv, enabled, target_uv, spm);
+
+	/* Preserve the first handshake even if Android retries or logs rotate. */
+	guard(mutex)(&fire_sample_lock);
+	if (fire_complete)
+		return;
+	fire_used += scnprintf(fire_first_boot + fire_used,
+			       sizeof(fire_first_boot) - fire_used,
+			       "%lld %s active_uV=%d programmed_uV=%d enabled=%d spm_level=%d\n",
+			       us, stage, active_uv, target_uv, enabled, spm);
+	fire_complete = final;
 }
 
-/*
- * fire: during MD1 boot something drops the VMODEM buck to VOSEL 0 (off)
- * after md1_pmic_setting_on(), and the modem then runs but never finds a
- * cell. Stock ends up at a sane VMODEM; write md-vmodem again once the
- * modem has booted. regulator_sync_voltage() forces the register write
- * even though the requested range did not change.
+/* Selector zero is 500 mV on MT6358. Enable status is independent.
+ * Keep the existing post-READY sync separate from the HS2 measurements.
  */
 void md1_pmic_vmodem_restore(void)
 {
@@ -2419,6 +2472,7 @@ static struct platform_driver ccci_modem_driver = {
 
 	.driver = {
 		   .name = "driver_modem",
+		   .dev_groups = fire_md_groups,
 #if IS_ENABLED(CONFIG_OF)
 		   .of_match_table = ccci_modem_of_ids,
 #endif
