@@ -589,9 +589,12 @@ static void md1_pmic_setting_init(struct platform_device *plat_dev)
 
 	CCCI_BOOTUP_LOG(-1, TAG, "get pmic setting\n");
 	for (idx = 0; idx < ARRAY_SIZE(md_reg_table); idx++) {
-		md_reg_table[idx].reg_ref =
-			devm_regulator_get_optional(&plat_dev->dev,
-			md_reg_table[idx].reg_name);
+		/* Fire already acquired its declared VMODEM during probe. */
+		if (idx || ap_plat_info != 6768 ||
+		    !of_property_present(plat_dev->dev.of_node, "md-vmodem-supply"))
+			md_reg_table[idx].reg_ref =
+				devm_regulator_get_optional(&plat_dev->dev,
+							    md_reg_table[idx].reg_name);
 		/* get regulator fail and set reg_vol=0 */
 		if (IS_ERR(md_reg_table[idx].reg_ref)) {
 			ret = PTR_ERR(md_reg_table[idx].reg_ref);
@@ -600,7 +603,7 @@ static void md1_pmic_setting_init(struct platform_device *plat_dev)
 					"%s:get regulator(%s) fail, ret = %d\n",
 					__func__, md_reg_table[idx].reg_name, ret);
 				md_reg_table[idx].reg_vol0 = 0;
-				md_reg_table[idx].reg_vol0 = 0;
+				md_reg_table[idx].reg_vol1 = 0;
 			}
 		} else {
 			/* get regulator success and get value from dts */
@@ -2274,6 +2277,35 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 		CCCI_NORMAL_LOG(0, TAG, "ap_plat_info: %u\n", ap_plat_info);
 
 
+	/* Resolve suppliers before the non-managed register mappings.
+	 * clk_prepare_enable(NULL) would silently skip MD1 power-up.
+	 */
+	for (idx = 0; idx < ARRAY_SIZE(clk_table); idx++) {
+		clk_table[idx].clk_ref = devm_clk_get(&dev_ptr->dev,
+			clk_table[idx].clk_name);
+		if (IS_ERR(clk_table[idx].clk_ref)) {
+			if (ap_plat_info == 6768)
+				return dev_err_probe(&dev_ptr->dev,
+						     PTR_ERR(clk_table[idx].clk_ref),
+						     "missing %s\n", clk_table[idx].clk_name);
+			CCCI_ERROR_LOG(0, TAG,
+				 "md get %s failed\n",
+					clk_table[idx].clk_name);
+			clk_table[idx].clk_ref = NULL;
+		}
+	}
+
+	if (ap_plat_info == 6768 &&
+	    of_property_present(dev_ptr->dev.of_node, "md-vmodem-supply")) {
+		struct regulator *reg;
+
+		reg = devm_regulator_get_optional(&dev_ptr->dev, "md-vmodem");
+		if (IS_ERR(reg))
+			return dev_err_probe(&dev_ptr->dev, PTR_ERR(reg),
+					     "missing MD1 VMODEM supply\n");
+		md_reg_table[0].reg_ref = reg;
+	}
+
 	memset(dev_cfg, 0, sizeof(struct ccci_dev_cfg));
 
 	dev_cfg->major = 0;
@@ -2357,16 +2389,6 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 	if ((hw_info->plat_ptr == NULL) || (hw_info->plat_val == NULL))
 		return -1;
 	hw_info->plat_val->offset_epof_md1 = 7*1024+0x234;
-	for (idx = 0; idx < ARRAY_SIZE(clk_table); idx++) {
-		clk_table[idx].clk_ref = devm_clk_get(&dev_ptr->dev,
-			clk_table[idx].clk_name);
-		if (IS_ERR(clk_table[idx].clk_ref)) {
-			CCCI_ERROR_LOG(0, TAG,
-				 "md get %s failed\n",
-					clk_table[idx].clk_name);
-			clk_table[idx].clk_ref = NULL;
-		}
-	}
 	md_cd_plat_val_ptr.topckgen_clk_base =
 			syscon_regmap_lookup_by_phandle(dev_ptr->dev.of_node,
 			"ccci-topckgen");
@@ -2540,7 +2562,7 @@ static int ccci_modem_probe(struct platform_device *plat_dev)
 		CCCI_ERROR_LOG(-1, TAG,
 			"%s:get hw info fail(%d)\n", __func__, ret);
 		kfree(md_hw);
-		return -1;
+		return ret;
 	}
 #ifdef CCCI_KMODULE_ENABLE
 	ccci_init();
