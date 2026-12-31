@@ -850,3 +850,13 @@ A temporary host harness checked all 176 bytes, neighboring sentinels,
 a short region and another platform. Compare the first HS1/HS2 result
 with the preceding kernel on the same handset using fire-hs2-pair.sh.
 Check mobile data and airplane-mode recovery. Hardware impact unknown.
+
+### CM4 and MDPM import checkpoint
+
+Imported GPL MediaTek CM4 v01, MDPM v1 MT6768 and the PBM interface from
+Mayuri-Chan/MTK_kernel_device_modules_6.6 at
+3b31307ea54d689cecab0f231d43208959287cd1 under drivers/misc/mediatek.
+Adapted 6.12 platform callbacks and built-in CCCI linkage and provided
+the VSCP regulator from the same revision's MT6768 DVFSRC definitions.
+This checkpoint leaves both new options off in the shipping fragment.
+The combined objects still need a PBM consumer and SPM status provider.

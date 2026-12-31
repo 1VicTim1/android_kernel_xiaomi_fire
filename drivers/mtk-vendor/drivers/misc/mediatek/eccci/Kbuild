@@ -7,7 +7,7 @@ subdir-ccflags-y += -Wno-error -DCCCI_KMODULE_ENABLE \
 	-I$(M_)/eccci/inc/ -I$(M_)/eccci/ -I$(M_)/eccci/fsm/ \
 	-I$(M_)/eccci/hif/ -I$(M_)/eccci/port/ -I$(M_)/eccci/udc \
 	-I$(M_)/eccci/udc/udc_lib_inc -I$(M_)/ccmni/ -I$(M_)/include/ \
-	-I$(M_)/conn_md/include/ -I$(M_)/scp/include/ -I$(M_)/mdpm/ \
+	-I$(M_)/conn_md/include/ -I$(M_)/scp/include/ -I$(M_)/mdpm_v1/inc/ \
 	-I$(M_)/pbm/ -I$(M_)/slbc/ -I$(M_)/memory-amms \
 	-I$(M_)/clkbuf/src -I$(DEVICE_MODULES_PATH)/drivers/clk/mediatek
 
@@ -33,3 +33,11 @@ obj-y += ccci_cldma.o ccci_ccif.o
 ccci_cldma-y := hif/ccci_cldma_plat.o hif/ccci_hif_cldma.o
 ccci_ccif-y := hif/ccci_ringbuf.o hif/ccci_hif_ccif.o
 
+
+ifeq ($(CONFIG_FIRE_MD_POWER),y)
+subdir-ccflags-y += -DCONFIG_MTK_PBM=1 -DCONFIG_MTK_PLAT_POWER_MT6768=1
+endif
+ifeq ($(CONFIG_FIRE_SCP_CM4),y)
+subdir-ccflags-y += -DCONFIG_MTK_TINYSYS_SCP_SUPPORT=1 -DCONFIG_MTK_TINYSYS_SCP_CM4_SUPPORT=1 -I$(M_)/scp/cm4
+obj-y += fsm/ccci_fsm_scp_c.o
+endif

@@ -154,6 +154,79 @@ static const struct regulator_desc mt6768_vcore_desc = {
 	.volt_table = fire_voltages,
 };
 
+/* MT6768 gives SCP a separate vote in VCORE_REQUEST[31:30].
+ * Hardware selectors 0, 2 and 3 correspond to the three DT voltages.
+ */
+#define FIRE_VSCP_REQ 0x48
+static const unsigned int fire_vscp_uv[] = { 650000, 700000, 800000 };
+
+static int fire_vscp_get(struct regulator_dev *rdev)
+{
+	void __iomem *base = rdev_get_drvdata(rdev);
+	u32 level = readl(base + FIRE_VSCP_REQ) >> 30;
+
+	return level == 1 ? -EIO : (int)(level ? level - 1 : 0);
+}
+
+static int fire_vscp_set(struct regulator_dev *rdev, unsigned int sel)
+{
+	void __iomem *base = rdev_get_drvdata(rdev);
+	u32 old, level;
+	int ret;
+
+	if (sel >= ARRAY_SIZE(fire_vscp_uv))
+		return -EINVAL;
+
+	mutex_lock(&fire_req_lock);
+	old = readl(base + FIRE_VSCP_REQ);
+	writel((old & GENMASK(29, 0)) | ((sel ? sel + 1 : 0) << 30),
+	       base + FIRE_VSCP_REQ);
+	ret = readl_poll_timeout(base + DVFSRC_LEVEL, level,
+				 sel ? fire_vcore_ready(level, sel == 2) :
+				 !(level & 0xffff), 5, 2000);
+	if (ret)
+		writel(old, base + FIRE_VSCP_REQ);
+	mutex_unlock(&fire_req_lock);
+	return ret;
+}
+
+static const struct regulator_ops fire_vscp_ops = {
+	.get_voltage_sel = fire_vscp_get,
+	.set_voltage_sel = fire_vscp_set,
+	.list_voltage = regulator_list_voltage_table,
+};
+
+static const struct regulator_desc fire_vscp_desc = {
+	.name = "dvfsrc-vscp",
+	.type = REGULATOR_VOLTAGE,
+	.owner = THIS_MODULE,
+	.ops = &fire_vscp_ops,
+	.n_voltages = ARRAY_SIZE(fire_vscp_uv),
+	.volt_table = fire_vscp_uv,
+};
+
+static void fire_register_vscp(struct device *dev, void __iomem *base)
+{
+	struct regulator_init_data init = {
+		.constraints = {
+			.min_uV = 650000, .max_uV = 800000, .always_on = true,
+			.valid_ops_mask = REGULATOR_CHANGE_VOLTAGE,
+		},
+	};
+	struct regulator_config cfg = {
+		.dev = dev, .init_data = &init, .driver_data = base,
+	};
+	struct regulator_dev *rdev;
+
+	cfg.of_node = of_get_child_by_name(dev->of_node, "dvfsrc-vscp");
+	if (!cfg.of_node)
+		return;
+	rdev = devm_regulator_register(dev, &fire_vscp_desc, &cfg);
+	of_node_put(cfg.of_node);
+	if (IS_ERR(rdev))
+		dev_err(dev, "VSCP registration failed: %pe\n", rdev);
+}
+
 static void mt6768_register_vcore(struct device *dev, void __iomem *base)
 {
 	struct regulator_init_data init = {
@@ -759,6 +832,8 @@ static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 	mtk_dvfsrc_stub_dump(dev, base, "after");
 	if (base)
 		mt6768_register_vcore(dev, base);
+	if (IS_ENABLED(CONFIG_FIRE_SCP_CM4) && base && fw_ok && !res.a0)
+		fire_register_vscp(dev, base);
 	if (base && lp4x && idx == 1 && fw_ok && !res.a0) {
 		int ret = fire_dram_init(dev, base);
 

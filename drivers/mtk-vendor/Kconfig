@@ -322,3 +322,11 @@ config MTK_FPSGO_V3
 
 config MTK_PERFORMANCE_MODULE
 	def_bool MTK_FPSGO_V3
+
+config FIRE_MD_POWER
+	bool "Fire MT6768 modem power meter and budgeting"
+	depends on FIRE_MTK_CCCI && FIRE_MTK_VENDOR_DRM && CPU_FREQ && POWER_SUPPLY
+
+config FIRE_SCP_CM4
+	bool "Fire MT6768 CM4 SCP and MD1 IPI bridge"
+	depends on FIRE_MTK_CCCI && FIRE_MTK_VENDOR_DRM && OF_RESERVED_MEM

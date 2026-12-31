@@ -36,24 +36,14 @@ static void ccci_scp_md_state_sync(enum MD_STATE old_state,
 	schedule_work(&ccci_scp_ctl.scp_md_state_sync_work);
 }
 
-/*
- * for debug log:
- * 0 to disable; 1 for print to ram; 2 for print to uart
- * other value to desiable all log
- */
-#ifdef CCCI_KMODULE_ENABLE
-#ifndef CCCI_LOG_LEVEL /* for platform override */
-#define CCCI_LOG_LEVEL CCCI_LOG_CRITICAL_UART
-#endif
-unsigned int ccci_debug_enable = CCCI_LOG_LEVEL;
-#endif
+extern unsigned int ccci_debug_enable;
 
 static atomic_t scp_state = ATOMIC_INIT(SCP_CCCI_STATE_INVALID);
 static struct ccci_ipi_msg_out *scp_ipi_tx_msg;
 #if !IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_CM4_SUPPORT) //MD_GENERATION >= 6297
 static struct ccci_ipi_msg_in scp_ipi_rx_msg;
 #endif
-static struct mutex scp_ipi_tx_mutex;
+static DEFINE_MUTEX(scp_ipi_tx_mutex);
 static struct work_struct scp_ipi_rx_work;
 static wait_queue_head_t scp_ipi_rx_wq;
 static struct ccci_skb_queue scp_ipi_rx_skb_list;
@@ -420,7 +410,6 @@ void fsm_scp_init0(void)
 {
 	enum MD_STATE md_stat = ccci_fsm_get_md_state();
 
-	mutex_init(&scp_ipi_tx_mutex);
 
 	if (!init_work_done) {
 		INIT_WORK(&scp_ipi_rx_work, ccci_scp_ipi_rx_work);
@@ -615,10 +604,10 @@ int fsm_scp_init(struct ccci_fsm_scp *scp_ctl, struct device *dev)
 		return ret;
 	}
 
-	scp_A_register_notify(&apsync_notifier);
 
 	INIT_WORK(&scp_ctl->scp_md_state_sync_work,
 		ccci_scp_md_state_sync_work);
+	scp_A_register_notify(&apsync_notifier);
 	register_ccci_sys_call_back(CCISM_SHM_INIT_ACK,
 		fsm_ccism_init_ack_handler);
 	register_ccci_sys_call_back(CCISM_SHM_INIT_DONE,
@@ -689,7 +678,7 @@ static void __exit ccci_scp_exit(void)
 {
 }
 
-module_init(ccci_scp_init);
+late_initcall_sync(ccci_scp_init);
 module_exit(ccci_scp_exit);
 
 #endif

@@ -457,7 +457,7 @@ static void dump_runtime_data_v2_1(struct ccci_modem *md,
 /* MT6768 MDPM v1. Indices count words from the payload, after the
  * eight-byte DBM guard. Each word packs six five-bit power thresholds.
  */
-static void mt6768_dbm_levels(void __iomem *payload)
+static void __maybe_unused mt6768_dbm_levels(void __iomem *payload)
 {
 	static_assert(CCCI_SMEM_SIZE_DBM >= 37 * sizeof(u32));
 	writel_relaxed(0x00dae7bf, payload + 20 * sizeof(u32)); /* GSM */

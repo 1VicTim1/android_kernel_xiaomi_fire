@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0
+M_ := $(DEVICE_MODULES_PATH)/drivers/misc/mediatek
+ccflags-y += -I$(M_)/include/mt-plat -I$(M_)/mdpm_v1/inc -I$(M_)/include/spm
+ccflags-y += -DCONFIG_MTK_PLAT_POWER_MT6768=1
+obj-y += mtk_mdpm_common_v1.o mtk_mdpm_platform_mt6768.o
