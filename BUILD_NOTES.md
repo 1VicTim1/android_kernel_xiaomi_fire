@@ -757,3 +757,53 @@ Compare md1_boot and LTE registration across cold boots on both phones.
 Cycle airplane mode and check for sleep timeouts, clock ACK timeouts
 and radio recovery. Register dumps can request clocks after a failure.
 A fallback message after HS2 timeout does not establish causality.
+
+### MD1 integration review against Inferno 4.19 and Fire 6.6.58
+
+Compared device-fire-17.0 at 5fab0e8db with MoonL1ght-Team
+android_device_xiaomi_fire-kernel at 3ec6fc84a30c343821b7db3051e1cb51a8153b60.
+The decoded base trees differ only in chosen bootargs (swiotlb=noforce
+removed). Decoded first overlays match. MD gen 6293 uses CCIF and CLDMA
+with 512 bytes of CCIF SRAM, IRQs 164/165 and 180, watchdog 75 and
+scp-sys-md1-main. Inferno uses the same IRQ numbers with different CCIF
+and watchdog polarity flags. Keep the 6.6 DT interrupt configuration.
+The sleep resource at 0x10006000 covers PCM_REG13_DATA, AP_MDSRC_REQ
+and SPM_DVS_LEVEL. DT requests VMODEM 750000 uV and MD ADC channel 2.
+
+* Inferno clk-mt6768-pg.c and 6.6 clk-mt6768-pg.ko at 0xbe4..0xbfc
+  wait for bit 0 to clear at both 0x180 and 0x184 after MD1 power down.
+  Restore the wait with a 100 ms limit matching power up. Check for
+  fire-md1 power off ack timeouts on airplane mode and rapid restarts.
+* Both older FSMs mark HS2 before broadcasting READY (6.6 offset 0x15b94).
+  In 6.12 a rejected READY could still complete start and run the success
+  path. Clear the flag per attempt and require an accepted transition.
+  This cannot replace a missing HS2 response.
+* 6.6 also supplies ccci_fsm_scp.ko and PBM/MDPM integration. The 6.12
+  built-in configuration lacks the SCP IPI bridge and PBM notifications.
+  The SCP READY exchange in ccci_fsm_scp_c.c runs after modem readiness.
+  Neither gap has been tied to the reported timeout. Do not advertise
+  SCP shared memory without the matching endpoint.
+* The device tree lists ccci_mdinit, ccci_rpcd, their init files and
+  libccci_util. Board props map S98029AA1/BA1 to heat and S98019 variants
+  to fire. Compare the live values and service states, not just build props.
+
+Run bash scripts/fire-hs2-pair.sh after cold boot and again after toggling
+airplane mode. Compare the preserved first attempt with current logs,
+IRQ counts, SIM state, baseband and CCMNI packet deltas during LTE traffic.
+Use the same kernel and matching vendor on both devices. A missing counter
+can also reflect Android permission restrictions. Test calls, mobile data,
+SIM hotplug and suspend/resume on hardware.
+
+MT6768 now acquires scp-sys-md1-main and the DT-declared md-vmodem
+supply before unmanaged mappings. Propagate probe errors, including
+-EPROBE_DEFER, instead of treating a missing clock as a successful
+no-op or permanently skipping a deferred rail. No voltage changes.
+If MD1 is absent, check deferred devices and provider errors first.
+
+Verified gki_defconfig plus fire_6_12.fragment after olddefconfig.
+ECCCI, CLDMA, CCIF, CCCI devices and CCMNI are built in. ARM64 builds
+and a relocatable link of ECCCI, ccci_util, CCMNI, fire_scpsys_clk
+and mtk-dvfsrc-stub passed. This does not verify the full kernel link.
+The MD GPIO, ADC, VCORE and SPM host checks passed. Temporary host
+harnesses checked premature, valid and duplicate HS2 and simulated
+delayed and stuck secondary power acknowledgements. No handset run.

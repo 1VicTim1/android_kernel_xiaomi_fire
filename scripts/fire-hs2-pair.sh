@@ -5,7 +5,7 @@ set -eu
 adb wait-for-device
 adb shell sh <<'ANDROID'
 echo "kernel=$(uname -r) slot=$(getprop ro.boot.slot_suffix) uptime=$(cut -d' ' -f1 /proc/uptime)"
-pattern='spmfw init|DRAM type=|dram step|dvfsrc.*(init:|start:|unrecognized|bootloader)|MD1 boot|md-vmodem|md_state change|HS1|HS2|send runtime data|CCIF_CLK_RELEASE|early exception detected|TX:ERR rbf write'
+pattern='fire-md1:|SPM MD1 clock|MD1 clock request|MT6768 MD1 SPM|md source (request|requeset|release|ack|settle) fail|spmfw init|DRAM type=|dram step|dvfsrc.*(init:|start:|unrecognized|bootloader)|MD1 boot|md-vmodem|md_state change|HS1|HS2|send runtime data|CCIF_CLK_RELEASE|early exception detected|TX:ERR rbf write'
 echo '== First MD1 boot, current kernel =='
 for attr in spm_boot md1_boot; do
     found=0
@@ -33,6 +33,17 @@ for f in /sys/module/*/parameters/spmfw_idx /sys/bus/platform/devices/*/dram_lev
     if [ -r "$f" ]; then echo "$f=$(cat "$f")"; fi
 done
 echo "vendor=$(getprop ro.vendor.build.fingerprint)"
+echo "board_id=$(getprop ro.boot.board_id) vendor_device=$(getprop ro.product.vendor.device)"
+echo "rpcd=$(getprop init.svc.ccci_rpcd)"
+echo "md1_status=$(getprop vendor.mtk.md1.status)"
+if [ -r /proc/interrupts ]; then
+    grep -iE 'CCIF_AP_DATA|CLDMA|MD_WDT' /proc/interrupts || true
+fi
+for iface in /sys/class/net/ccmni*; do
+    if [ -r "$iface/operstate" ]; then
+        echo "${iface##*/} state=$(cat "$iface/operstate") rx=$(cat "$iface/statistics/rx_packets") tx=$(cat "$iface/statistics/tx_packets")"
+    fi
+done
 echo "mdinit=$(getprop init.svc.ccci_mdinit)"
 if [ -r /vendor/bin/ccci_mdinit ]; then sha256sum /vendor/bin/ccci_mdinit; fi
 echo "baseband=$(getprop gsm.version.baseband)"
