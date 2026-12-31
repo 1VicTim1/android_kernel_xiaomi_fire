@@ -4,6 +4,7 @@
 
 struct fire_charger_state {
 	bool online;
+	bool typec_rp; /* confirmed 1.5 A or 3 A advertisement */
 	unsigned int vbus_type;	/* REG0B VBUS_STAT: 1 SDP, 2 CDP, 3 DCP, ... */
 	unsigned int chrg_stat;	/* 0 none, 1 pre, 2 fast, 3 done */
 	unsigned int faults;

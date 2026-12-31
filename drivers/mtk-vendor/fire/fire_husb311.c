@@ -13,6 +13,8 @@
 #define TCPC_CC_STATUS		0x1D
 #define TCPC_POWER_STATUS	0x1E
 #define TCPC_COMMAND		0x23
+#define TCPC_CMD_ENABLE_VBUS_DETECT	0x33
+#define TCPC_CMD_LOOK4CONNECTION	0x99
 
 #define TCPC_CC_STATUS_CC1_MASK	0x03
 #define TCPC_CC_STATUS_CC2_SHIFT 2
@@ -162,11 +164,25 @@ static void fire_husb311_poll(struct work_struct *work)
 			      msecs_to_jiffies(chip->candidate ? 30 : 300));
 }
 
+static int fire_husb311_start(struct i2c_client *client)
+{
+	int ret;
+
+	ret = i2c_smbus_write_byte_data(client, TCPC_ROLE_CTRL, 0x4a);
+	if (ret < 0)
+		return ret;
+	/* Rp is only usable when POWER_STATUS confirms VBUS. */
+	ret = i2c_smbus_write_byte_data(client, TCPC_COMMAND, TCPC_CMD_ENABLE_VBUS_DETECT);
+	if (ret < 0)
+		return ret;
+	return i2c_smbus_write_byte_data(client, TCPC_COMMAND, TCPC_CMD_LOOK4CONNECTION);
+}
+
 static int fire_husb311_probe(struct i2c_client *client)
 {
 	struct fire_husb311 *chip;
 	struct typec_capability cap = { };
-	int vid;
+	int vid, ret;
 
 	vid = i2c_smbus_read_word_data(client, TCPC_VENDOR_ID);
 	if (vid < 0)
@@ -190,8 +206,11 @@ static int fire_husb311_probe(struct i2c_client *client)
 	if (IS_ERR(chip->port))
 		return PTR_ERR(chip->port);
 
-	i2c_smbus_write_byte_data(client, TCPC_ROLE_CTRL, 0x4A);
-	i2c_smbus_write_byte_data(client, TCPC_COMMAND, 0x99);
+	ret = fire_husb311_start(client);
+	if (ret < 0) {
+		typec_unregister_port(chip->port);
+		return dev_err_probe(&client->dev, ret, "Type-C detection setup failed\n");
+	}
 
 	INIT_DELAYED_WORK(&chip->poll_work, fire_husb311_poll);
 	fire_husb311_update(chip);

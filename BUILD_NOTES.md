@@ -888,3 +888,14 @@ Verified both symbols after olddefconfig. ARM64 LLVM targeted compilation
 and ld.lld -r of SCP, MDPM, CCCI, CCMNI, CCCI utilities, DVFSRC and Fire
 power/EMI objects passed. This does not check the final vmlinux link,
 firmware behaviour or handset stability. No device flashed.
+
+### HUSB311 VBUS detection and USB supply type
+
+Start VBUS detection (TCPCI command 0x33) before LOOK4CONNECTION and
+check every setup write. SYV690 type 5 can coexist with confirmed Type-C
+current. Report that case as USB_TYPE_C and notify on changes even if
+the current limit stays constant. Report HVDCP as a dedicated port.
+No UI changes. Host tests exercise setup failures and USB reporting.
+All seven tests and ARM64 battery, charger, HUSB311 and MUSB partial link
+passed with CM4 and MD power enabled. On hardware check port0 power mode,
+usb/usb_type and usb/input_current_limit together on each cable orientation.

@@ -326,13 +326,17 @@ static enum power_supply_usb_type fire_usb_type(const struct fire_charger_state 
 	if (!st->online)
 		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
 
-	/* Only report BC1.2 results explicitly identified by SYV690. */
+	/* A confirmed Type-C current advertisement is independent of BC1.2. */
+	if (st->typec_rp)
+		return POWER_SUPPLY_USB_TYPE_C;
+
 	switch (st->vbus_type) {
 	case 1:
 		return POWER_SUPPLY_USB_TYPE_SDP;
 	case 2:
 		return POWER_SUPPLY_USB_TYPE_CDP;
 	case 3:
+	case 4: /* SYV690 HVDCP on a dedicated port */
 		return POWER_SUPPLY_USB_TYPE_DCP;
 	default:
 		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
@@ -411,7 +415,8 @@ static const struct power_supply_desc fire_usb_desc = {
 	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
 		     BIT(POWER_SUPPLY_USB_TYPE_SDP) |
 		     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
-		     BIT(POWER_SUPPLY_USB_TYPE_DCP),
+		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
+		     BIT(POWER_SUPPLY_USB_TYPE_C),
 	.properties = fire_usb_props,
 	.num_properties = ARRAY_SIZE(fire_usb_props),
 	.get_property = fire_usb_get,

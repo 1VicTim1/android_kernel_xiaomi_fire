@@ -253,7 +253,8 @@ static void fire_chg_update(void)
 	mutex_lock(&fire_chg_lock);
 	if (!st.online || time_after_eq(jiffies, fire_chg.rp_until))
 		fire_chg.high_rp = false;
-	high_rp = fire_chg.high_rp && !st.faults &&
+	st.typec_rp = fire_chg.high_rp;
+	high_rp = st.typec_rp && !st.faults &&
 		  (r0b & REG0B_PG_STAT) && (r11 & REG11_VBUS_GD) &&
 		  st.vbus_mv >= 4500 && st.vbus_mv <= 5500;
 	mutex_unlock(&fire_chg_lock);
@@ -263,7 +264,8 @@ static void fire_chg_update(void)
 
 	/* Only the worker writes the snapshot after the initial probe. */
 	cable = !fire_chg.ready || st.online != fire_chg.st.online;
-	usb_changed = cable || st.vbus_type != fire_chg.st.vbus_type ||
+	usb_changed = cable || st.typec_rp != fire_chg.st.typec_rp ||
+		      st.vbus_type != fire_chg.st.vbus_type ||
 		      st.input_limit_ma != fire_chg.st.input_limit_ma;
 	changed = usb_changed || st.chrg_stat != fire_chg.st.chrg_stat ||
 		  st.faults != fire_chg.st.faults;
