@@ -17,6 +17,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
+#include "fire_pbm.h"
 #include <linux/workqueue.h>
 
 #include <dt-bindings/iio/adc/mediatek,mt6358-auxadc.h>
@@ -54,6 +55,7 @@ struct fire_battery {
 	int vbat_mv, vcdt_mv, temp_dc;
 	int ma;			/* gauge current, + while charging */
 	bool have_gauge;
+	bool sample_valid;
 	int charge;		/* 0.1 mAh left */
 	int car_ref, charge_ref;	/* counter and charge at the anchor */
 	int empty_cnt;
@@ -141,6 +143,7 @@ static void fire_battery_update(struct fire_battery *fb)
 	int mv, ma, car, soc;
 	bool valid_vbat;
 
+	fb->sample_valid = false;
 	valid_vbat = !fire_adc_mv(fb->adc, MT6358_AUXADC_BATADC, &mv) && mv > 0;
 	if (valid_vbat)
 		fb->vbat_mv = mv;
@@ -159,6 +162,7 @@ static void fire_battery_update(struct fire_battery *fb)
 	if (!valid_vbat && !fb->have_gauge)
 		return;
 	fb->ma = ma;
+	fb->sample_valid = valid_vbat;
 	if (!fb->have_gauge) {
 		int ocv = fb->vbat_mv - ma * FIRE_BAT_R_MOHM / 1000;
 		int est = fire_ocv_percent(ocv);
@@ -228,6 +232,9 @@ static void fire_battery_work(struct work_struct *work)
 	struct fire_charger_state st;
 
 	fire_battery_update(fb);
+	if (IS_ENABLED(CONFIG_FIRE_MD_POWER))
+		fire_pbm_sample(fire_battery_capacity(fb),
+				fb->sample_valid ? fb->vbat_mv : 0, fb->ma);
 	power_supply_changed(fb->bat);
 	/* SYV690 publishes ONLINE transitions. Keep the ADC fallback alive. */
 	if (fire_charger_get(&st))

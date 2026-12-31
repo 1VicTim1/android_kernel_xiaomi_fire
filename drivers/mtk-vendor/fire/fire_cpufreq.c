@@ -312,6 +312,23 @@ static int fire_dvfs(int pll, int idx)
 	return 0;
 }
 
+#if IS_ENABLED(CONFIG_FIRE_MD_POWER)
+#include "fire_pbm.h"
+
+/* Device tree coefficient in uW/MHz/V^2, OPP voltage in 10 uV. */
+unsigned int fire_cpu_mw(unsigned int cpu, unsigned int khz, u32 coeff)
+{
+	int pll = cpu < 6 ? FIRE_LL : FIRE_L;
+	int i;
+	u32 mv;
+
+	for (i = FIRE_NR_OPP - 1; i > 0 && fire_opp(pll, i)->khz < khz; i--)
+		;
+	mv = DIV_ROUND_UP(fire_opp(pll, i)->volt, 100);
+	return DIV_ROUND_UP_ULL((u64)coeff * (khz / 1000) * mv * mv, 1000000000);
+}
+#endif
+
 static int fire_target_index(struct cpufreq_policy *policy, unsigned int idx)
 {
 	int pll = (long)policy->driver_data;

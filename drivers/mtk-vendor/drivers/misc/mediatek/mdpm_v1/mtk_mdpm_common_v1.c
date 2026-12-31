@@ -26,6 +26,13 @@ u32 fake_share_mem[SHARE_MEM_BLOCK_NUM];
 
 #if MD_POWER_METER_ENABLE
 static bool md1_ccci_ready;
+static DEFINE_MUTEX(mdpm_lock);
+
+void fire_mdpm_reset(void)
+{
+	guard(mutex)(&mdpm_lock);
+	md1_ccci_ready = false;
+}
 u32 *md_share_mem;
 #endif
 
@@ -43,6 +50,7 @@ static u32 (*mdpm_get_MD_status)(void);
 
 void mdpm_register_md_status_cb(u32 (*get_MD_status)(void))
 {
+	guard(mutex)(&mdpm_lock);
 	mdpm_get_MD_status = get_MD_status;
 }
 EXPORT_SYMBOL(mdpm_register_md_status_cb);
@@ -50,8 +58,9 @@ EXPORT_SYMBOL(mdpm_register_md_status_cb);
 #if MD_POWER_METER_ENABLE
 void init_md_section_level(enum pbm_kicker kicker, u32 *share_mem)
 {
-	if (share_mem == NULL)
-		pr_notice("mdpm init md share mem failed\n");
+	guard(mutex)(&mdpm_lock);
+	if (!share_mem)
+		return;
 
 	if (kicker == KR_MD1) {
 		init_md1_section_level(share_mem);
@@ -72,6 +81,7 @@ int get_md1_power(enum mdpm_power_type power_type, bool need_update)
 	return 0;
 #endif
 
+	guard(mutex)(&mdpm_lock);
 	if (power_type >= POWER_TYPE_NUM ||
 		power_type < 0) {
 		pr_notice("[md1_power] invalid power_type=%d\n",
@@ -80,7 +90,7 @@ int get_md1_power(enum mdpm_power_type power_type, bool need_update)
 	}
 
 	if (need_update == false)
-		return g_scenario_power[MAX_POWER] + g_dbm_power[MAX_POWER];
+		return g_scenario_power[power_type] + g_dbm_power[power_type];
 
 #ifdef MD_POWER_UT
 	share_reg = fake_share_reg;

@@ -21,3 +21,4 @@ obj-$(CONFIG_MTK_EMI_LEGACY) += fire_emimpu.o
 obj-y += fire_accdet.o
 obj-y += fire_husb311.o
 obj-y += fire_ion.o
+obj-$(CONFIG_FIRE_MD_POWER) += fire_pbm.o

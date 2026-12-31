@@ -860,3 +860,28 @@ Adapted 6.12 platform callbacks and built-in CCCI linkage and provided
 the VSCP regulator from the same revision's MT6768 DVFSRC definitions.
 This checkpoint leaves both new options off in the shipping fragment.
 The combined objects still need a PBM consumer and SPM status provider.
+
+### Fire 6.12 — CM4 and modem power integration checkpoint
+
+The monolithic fire_6_12.fragment enables FIRE_SCP_CM4 and FIRE_MD_POWER.
+The CM4 v01 and MDPM v1 sources are adapted from Mayuri-Chan/MTK_kernel_device_modules_6.6
+at 3b31307ea54d689cecab0f231d43208959287cd1. The SCP path depends on
+bootloader firmware, reserved memory, EMI protection and working VSCP/DVFSRC.
+The CCCI bridge uses the SCP notifier. Verify the SCP ready event and CCISM
+exchange separately from the MD1 HS1/HS2 handshake.
+
+MDPM reads SPM offset 0x43c bits 7..0 and the DBM shared memory. Fire PBM
+uses the signed gauge current and DT imix_r estimate in place of a separate
+loaded voltage measurement. This is an experimental budget model. At up to
+15% charge during discharge it requests CPU frequency QoS ceilings and a
+GPU LIMIT_PBM cap every 200 ms. Check /sys/kernel/fire_pbm and
+/proc/mdpm/mdpm_power on device. Verify caps clear on a charging sample,
+above 15%, or after 25 seconds without fresh samples. Compare cold boot,
+airplane mode recovery, suspend/resume and LTE traffic on both devices.
+Capture early kernel logs including SCP, CCISM, MD1 and HS2. No forced
+VMODEM voltage change. Legacy SPM resource voting parity remains unverified.
+
+Verified both symbols after olddefconfig. ARM64 LLVM targeted compilation
+and ld.lld -r of SCP, MDPM, CCCI, CCMNI, CCCI utilities, DVFSRC and Fire
+power/EMI objects passed. This does not check the final vmlinux link,
+firmware behaviour or handset stability. No device flashed.

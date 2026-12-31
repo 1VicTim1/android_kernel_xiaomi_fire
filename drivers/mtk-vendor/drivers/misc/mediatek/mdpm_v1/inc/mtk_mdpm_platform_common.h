@@ -13,6 +13,8 @@ enum mdpm_power_type {
 	POWER_TYPE_NUM
 };
 
+void mdpm_register_md_status_cb(u32 (*get_MD_status)(void));
+void fire_mdpm_reset(void);
 extern void init_md_section_level(enum pbm_kicker kicker, u32 *share_mem);
 extern int get_md1_power(enum mdpm_power_type power_type, bool need_update);
 

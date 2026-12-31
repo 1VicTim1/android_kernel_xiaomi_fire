@@ -41,6 +41,7 @@
 
 #if IS_ENABLED(CONFIG_MTK_PBM)
 #include "mtk_pbm.h"
+#include "mtk_mdpm_platform_common.h"
 #endif
 
 extern atomic_t md_ee_occurred;
@@ -275,6 +276,10 @@ static bool mdsrc_request(int set, struct arm_smccc_res *res)
 
 static void fire_unmap_spm(void *data)
 {
+#if IS_ENABLED(CONFIG_FIRE_MD_POWER)
+	mdpm_register_md_status_cb(NULL);
+	fire_mdpm_reset();
+#endif
 	guard(spinlock_irqsave)(&fire_spm_lock);
 	if (fire_spm != data)
 		return;
@@ -551,6 +556,14 @@ static struct attribute *fire_md_attrs[] = {
 };
 ATTRIBUTE_GROUPS(fire_md);
 
+#if IS_ENABLED(CONFIG_FIRE_MD_POWER)
+static u32 fire_mdpm_status(void)
+{
+	/* spm_vcorefs_get_MD_status() in MTK_INTERNAL_SPM.ko */
+	return fire_spm_field(0x43c, GENMASK(7, 0)) & 0xff;
+}
+#endif
+
 static void fire_map_spm(struct device *dev)
 {
 	struct device_node *np;
@@ -573,8 +586,11 @@ static void fire_map_spm(struct device *dev)
 		return;
 
 	dev_info(dev, "MT6768 MD1 SPM sleep and clock fallback available\n");
-	guard(spinlock_irqsave)(&fire_spm_lock);
-	fire_spm = base;
+	scoped_guard(spinlock_irqsave, &fire_spm_lock)
+		fire_spm = base;
+#if IS_ENABLED(CONFIG_FIRE_MD_POWER)
+	mdpm_register_md_status_cb(fire_mdpm_status);
+#endif
 }
 
 static void md1_pmic_setting_init(struct platform_device *plat_dev)
@@ -2154,7 +2170,8 @@ static int md_cd_power_on(struct ccci_modem *md)
 	md_cd_dpsw_setting(md);
 
 #if IS_ENABLED(CONFIG_MTK_PBM)
-	kicker_pbm_by_md(KR_MD1, true);
+	if (!ret)
+		kicker_pbm_by_md(KR_MD1, true);
 	CCCI_BOOTUP_LOG(0, TAG,
 		"Call end kicker_pbm_by_md(0,true)\n");
 #endif
