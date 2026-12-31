@@ -396,7 +396,7 @@ static inline int fsm_broadcast_state(struct ccci_fsm_ctl *ctl,
 	if (unlikely(ctl->md_state != BOOT_WAITING_FOR_HS2 && state == READY)) {
 		CCCI_NORMAL_LOG(0, FSM, "ignore HS2 when md_state=%d\n",
 			ctl->md_state);
-		return 0;
+		return -EINVAL;
 	}
 
 	CCCI_NORMAL_LOG(0, FSM, "md_state change from %d to %d\n",
@@ -1511,6 +1511,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	}
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_STARTING;
+	hs2_done = 0;
 	atomic_set(&md_ee_occurred, 0);
 	__pm_stay_awake(ctl->wakelock);
 	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_REQUEST,
@@ -1599,11 +1600,11 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 				sample = 0;
 				spin_lock_irqsave(&ctl->event_lock, flags);
 			} else if (event->event_id == CCCI_EVENT_HS2) {
-				hs2_got = 1;
-				hs2_done = 1;
-
-				fsm_broadcast_state(ctl, READY);
-
+				/* A stale HS2 must not complete a new start before HS1. */
+				if (!fsm_broadcast_state(ctl, READY)) {
+					hs2_got = 1;
+					hs2_done = 1;
+				}
 				fsm_finish_event(ctl, event);
 			}
 		}
