@@ -22,7 +22,7 @@ static unsigned reg00, fail;
 #define regmap_read(map,r,p) (fail==1 ? -EIO : (*(p)=reg00,0))
 #define regmap_update_bits(map,r,m,v) (fail==2 ? -EIO : (reg00=fail==3 ? reg00 : ((reg00&~(m))|(v)),0))
 """
-code += src[src.index("static int fire_set_input_limit"):src.index("static void fire_chg_update")]
+code += src[src.index("static int fire_set_input_limit"):src.index("/* Only the PN 1")]
 tc = (Path(__file__).resolve().parents[1] /
       "drivers/mtk-vendor/fire/fire_husb311.c").read_text()
 code += "#define BIT(x) (1U << (x))\n"

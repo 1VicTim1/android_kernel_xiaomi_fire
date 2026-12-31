@@ -9,6 +9,7 @@
 
 #include <linux/clk.h>
 #include <linux/dma-mapping.h>
+#include <linux/gpio.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
@@ -272,6 +273,37 @@ static int mtk_musb_set_mode(struct musb *musb, u8 mode)
 	return 0;
 }
 
+#if IS_BUILTIN(CONFIG_USB_MUSB_MEDIATEK) && IS_BUILTIN(CONFIG_FIRE_CHARGER)
+static DEFINE_MUTEX(mt6768_port_lock);
+static struct musb *mt6768_port;
+
+/* Serialize the switch with RESET. A suspended gadget also retains its speed. */
+bool mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2)
+{
+	guard(mutex)(&mt6768_port_lock);
+	if (!mt6768_port)
+		return false;
+
+	guard(spinlock_irqsave)(&mt6768_port->lock);
+	if (mt6768_port->port_mode != MUSB_PERIPHERAL ||
+	    mt6768_port->is_host || mt6768_port->g.speed != USB_SPEED_UNKNOWN)
+		return false;
+	gpio_set_value(cb1, 1);
+	gpio_set_value(cb2, 1);
+	return true;
+}
+
+static void mt6768_set_port(struct device *dev, struct musb *musb)
+{
+	if (of_device_is_compatible(dev->parent->of_node, "mediatek,mt6768-usb20")) {
+		guard(mutex)(&mt6768_port_lock);
+		mt6768_port = musb;
+	}
+}
+#else
+static inline void mt6768_set_port(struct device *dev, struct musb *musb) { }
+#endif
+
 static int mtk_musb_init(struct musb *musb)
 {
 	struct device *dev = musb->controller;
@@ -311,6 +343,7 @@ static int mtk_musb_init(struct musb *musb)
 	musb_writel(musb->mregs, USB_L1INTM, TX_INT_STATUS | RX_INT_STATUS |
 		    USBCOM_INT_STATUS |
 		    (IS_ENABLED(CONFIG_USB_INVENTRA_DMA) ? DMA_INT_STATUS : 0));
+	mt6768_set_port(dev, musb);
 	return 0;
 
 err_phy_power_on:
@@ -357,6 +390,7 @@ static int mtk_musb_exit(struct musb *musb)
 	struct device *dev = musb->controller;
 	struct mtk_glue *glue = dev_get_drvdata(dev->parent);
 
+	mt6768_set_port(dev, NULL);
 	mtk_otg_switch_exit(glue);
 	phy_power_off(glue->phy);
 	phy_exit(glue->phy);

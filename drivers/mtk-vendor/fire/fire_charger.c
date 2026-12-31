@@ -10,6 +10,7 @@
  */
 
 #include <linux/bitfield.h>
+#include <linux/delay.h>
 #include <linux/gpio.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
@@ -21,6 +22,7 @@
 #include <linux/pm_wakeup.h>
 #include <linux/suspend.h>
 #include <linux/regmap.h>
+#include <linux/usb/musb.h>
 #include <linux/workqueue.h>
 
 #include "fire_charger.h"
@@ -30,6 +32,9 @@
 #define REG02			0x02
 #define  REG02_CONV_START	BIT(7)
 #define  REG02_CONV_RATE	BIT(6)	/* continuous ADC, 1 s */
+#define  REG02_HVDCP_EN		BIT(3)
+#define  REG02_MAXC_EN		BIT(2)
+#define  REG02_FORCE_DPDM	BIT(1)
 #define REG03			0x03
 #define  REG03_CHG_CONFIG	BIT(4)
 #define REG04			0x04
@@ -72,6 +77,10 @@ static struct {
 	unsigned long next_dump;
 	unsigned int retries;
 	atomic_t irq_pending;
+	bool bc12_available;
+	bool bc12_done;
+	unsigned int cb1, cb2;
+	unsigned long bc12_after;
 	bool ready;
 	bool high_rp;
 	struct delayed_work rp_expiry;
@@ -159,6 +168,61 @@ static int fire_set_input_limit(unsigned int type, bool high_rp, int *limit_ma)
 	return 0;
 }
 
+/* Only the PN 1 SYV690 sequence is supported. SC89890H needs other writes. */
+static int fire_bc12_init(struct device *dev)
+{
+	int a = of_get_named_gpio(dev->of_node, "usb_switch_cb1_gpio", 0);
+	int b = of_get_named_gpio(dev->of_node, "usb_switch_cb2_gpio", 0);
+	int ret;
+
+	if (a == -EPROBE_DEFER || b == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
+	if (a < 0 || b < 0 || a == b)
+		return -EINVAL;
+	ret = devm_gpio_request_one(dev, a, GPIOF_OUT_INIT_LOW, "fire-cb1");
+	if (ret)
+		return ret;
+	ret = devm_gpio_request_one(dev, b, GPIOF_OUT_INIT_LOW, "fire-cb2");
+	if (ret)
+		return ret;
+	if (gpiod_cansleep(gpio_to_desc(a)) || gpiod_cansleep(gpio_to_desc(b)))
+		return -EINVAL;
+	fire_chg.cb1 = a;
+	fire_chg.cb2 = b;
+	fire_chg.bc12_available = true;
+	return 0;
+}
+
+static bool fire_bc12_candidate(const struct fire_charger_state *st, bool high_rp)
+{
+	return st->online && !st->faults && !high_rp &&
+	       st->vbus_mv >= 4500 && st->vbus_mv <= 5500 &&
+	       (st->vbus_type == 0 || st->vbus_type == 5 || st->vbus_type == 6);
+}
+
+/* One bounded BC1.2 pass, always return both lines to the application processor. */
+static int fire_bc12_detect(void)
+{
+	unsigned int reg;
+	int ret;
+
+	if (!mt6768_musb_route_bc12(fire_chg.cb1, fire_chg.cb2))
+		return -EBUSY;
+
+	usleep_range(1000, 2000);
+	ret = regmap_update_bits(fire_chg.map, REG02,
+				 REG02_HVDCP_EN | REG02_MAXC_EN | REG02_FORCE_DPDM,
+				 REG02_FORCE_DPDM);
+	if (!ret) {
+		usleep_range(10000, 12000);
+		ret = regmap_read_poll_timeout(fire_chg.map, REG02, reg,
+					       !(reg & REG02_FORCE_DPDM), 10000, 300000);
+	}
+	gpio_set_value(fire_chg.cb1, 0);
+	gpio_set_value(fire_chg.cb2, 0);
+	return ret;
+}
+
 static void fire_chg_update(void)
 {
 	struct fire_charger_state st = {};
@@ -214,6 +278,10 @@ static void fire_chg_update(void)
 		fire_chg.next_dump = jiffies + 60 * HZ;
 	}
 	mutex_lock(&fire_chg_lock);
+	if (cable) {
+		fire_chg.bc12_done = false;
+		fire_chg.bc12_after = jiffies + 2 * HZ;
+	}
 	if (cable && st.online)
 		__pm_stay_awake(fire_chg.ws);
 	fire_chg.st = st;
@@ -244,6 +312,23 @@ static void fire_chg_update(void)
 	 */
 	if (!st.online)
 		__pm_relax(fire_chg.ws);
+
+	/* Give an attached host time to enumerate before touching D+/D-. */
+	if (fire_chg.bc12_available && !fire_chg.bc12_done && st.online) {
+		if (time_before(jiffies, fire_chg.bc12_after)) {
+			fire_chg.retries = 1;
+		} else {
+			fire_chg.bc12_done = true;
+			if (fire_bc12_candidate(&st, high_rp) &&
+			    (r11 & REG11_VBUS_GD) && (r0b & REG0B_PG_STAT)) {
+				int ret = fire_bc12_detect();
+
+				pr_info("fire-charger: BC1.2 retry type %u ret=%d\n",
+					st.vbus_type, ret);
+				fire_chg.retries = 4;
+			}
+		}
+	}
 }
 
 static void fire_chg_work(struct work_struct *work)
@@ -346,6 +431,14 @@ static int fire_chg_probe(struct i2c_client *client)
 	ilim = clamp(ilim, 100U, 3250U);
 	ichg = clamp(ichg, 0U, 3008U);
 	vreg = clamp(vreg, 3840U, 4608U);
+
+	if (FIELD_GET(REG14_PN, pn) == 1 && IS_BUILTIN(CONFIG_USB_MUSB_MEDIATEK)) {
+		ret = fire_bc12_init(dev);
+		if (ret == -EPROBE_DEFER)
+			return ret;
+		if (ret)
+			dev_warn(dev, "BC1.2 switch unavailable (%d)\n", ret);
+	}
 
 	/* watchdog off first, so the limits stay */
 	ret = regmap_update_bits(fire_chg.map, REG07, REG07_WATCHDOG, 0);

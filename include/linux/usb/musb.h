@@ -126,6 +126,15 @@ static inline int musb_mailbox(enum musb_vbus_id_status status)
 }
 #endif
 
+#if IS_BUILTIN(CONFIG_USB_MUSB_MEDIATEK) && IS_BUILTIN(CONFIG_FIRE_CHARGER)
+bool mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2);
+#else
+static inline bool mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2)
+{
+	return false;
+}
+#endif
+
 /* TUSB 6010 support */
 
 #define	TUSB6010_OSCCLK_60	16667	/* psec/clk @ 60.0 MHz */

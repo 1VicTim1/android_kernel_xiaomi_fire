@@ -720,3 +720,21 @@ C-to-C to laptop swap, USB data, suspend and detach. Compare a USB meter
 with /sys/class/typec/port0/power_operation_mode, usb/input_current_limit
 and signed battery/current_now under /sys/class/power_supply. Verify
 return to <=500000 uA on a default USB type 5 source. No device test yet.
+
+### SYV690 wired charger identification
+
+Fire PN 1 uses the two DTBO switch pins 158/159 to route D+/D- to the
+charger for BC1.2. For unknown inputs at 4.5–5.5 V with PG, VBUS_GD,
+no fault and no elevated Type-C vote, allow one retry two seconds after
+attachment. The MT6768 MUSB guard skips an enumerated or suspended host
+connection, host mode and an absent controller. Return both lines to USB
+on success, timeout and I2C error. No new PD or high-voltage requests.
+Keep the previous board and unknown-port current limits.
+
+All seven scripts/fire-test-*.py passed including mocked switch and
+timeout paths. ARM64 charger, HUSB311, battery and MUSB objects linked
+together with ld.lld -r. Hardware testing remains pending. Test laptop
+ADB and fastbootd, suspend, replug, a USB-A DCP, a C-to-C adapter and
+the soldering iron supply. Check fire-charger BC1.2 retry, type, iinlim
+and USB meter readings. A host starting enumeration during the brief
+switch window may have to retry. An existing USB connection must survive.
