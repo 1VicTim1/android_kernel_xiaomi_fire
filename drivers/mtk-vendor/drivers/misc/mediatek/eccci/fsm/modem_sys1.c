@@ -454,6 +454,20 @@ static void dump_runtime_data_v2_1(struct ccci_modem *md,
 		ap_feature->tail_pattern);
 }
 
+/* MT6768 MDPM v1. Indices count words from the payload, after the
+ * eight-byte DBM guard. Each word packs six five-bit power thresholds.
+ */
+static void mt6768_dbm_levels(void __iomem *payload)
+{
+	static_assert(CCCI_SMEM_SIZE_DBM >= 37 * sizeof(u32));
+	writel_relaxed(0x00dae7bf, payload + 20 * sizeof(u32)); /* GSM */
+	writel_relaxed(0x0097c676, payload + 21 * sizeof(u32)); /* WCDMA */
+	writel_relaxed(0x0056c696, payload + 22 * sizeof(u32)); /* LTE UL1 */
+	writel_relaxed(0x0056c696, payload + 23 * sizeof(u32)); /* LTE UL2 */
+	writel_relaxed(0x00d84a75, payload + 35 * sizeof(u32)); /* TDD */
+	writel_relaxed(0x0108d2d7, payload + 36 * sizeof(u32)); /* C2K */
+}
+
 static void md_cd_smem_sub_region_init_old(struct ccci_modem *md)
 {
 	int i;
@@ -461,8 +475,9 @@ static void md_cd_smem_sub_region_init_old(struct ccci_modem *md)
 	struct ccci_smem_region *dbm =
 		ccci_md_get_smem_by_user_id(SMEM_USER_RAW_DBM);
 
-	if (dbm == NULL) {
-		CCCI_ERROR_LOG(0, TAG, "Error: %s dbm is NULL\n", __func__);
+	if (!dbm || !dbm->base_ap_view_vir ||
+	    dbm->size < CCCI_SMEM_SIZE_DBM + 2 * CCCI_SMEM_SIZE_DBM_GUARD) {
+		CCCI_ERROR_LOG(0, TAG, "%s: missing or short DBM region\n", __func__);
 		return;
 	}
 	/* Region 0, dbm */
@@ -481,9 +496,12 @@ static void md_cd_smem_sub_region_init_old(struct ccci_modem *md)
 	addr[i++] = 0x44444444; /* Guard pattern 1 tail */
 	addr[i++] = 0x44444444; /* Guard pattern 2 tail */
 
+	/* The guard size is in bytes, not int elements. */
 #if IS_ENABLED(CONFIG_MTK_PBM)
-	addr += CCCI_SMEM_SIZE_DBM_GUARD;
-	init_md_section_level(KR_MD1, addr);
+	init_md_section_level(KR_MD1, dbm->base_ap_view_vir + CCCI_SMEM_SIZE_DBM_GUARD);
+#elif !defined(DISABLE_PBM_FEATURE)
+	if (ccci_get_ap_plat() == 6768 && md->hw_info->plat_val->md_gen == 6293)
+		mt6768_dbm_levels(dbm->base_ap_view_vir + CCCI_SMEM_SIZE_DBM_GUARD);
 #endif
 }
 

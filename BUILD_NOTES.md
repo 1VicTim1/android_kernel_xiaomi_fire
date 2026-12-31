@@ -807,3 +807,46 @@ and mtk-dvfsrc-stub passed. This does not verify the full kernel link.
 The MD GPIO, ADC, VCORE and SPM host checks passed. Temporary host
 harnesses checked premature, valid and duplicate HS2 and simulated
 delayed and stuck secondary power acknowledgements. No handset run.
+
+### MT6768 MDPM v1, PBM and SCP binary review
+
+Reference binaries are in vendor_dlkm of MoonL1ght-Team
+android_device_xiaomi_fire-kernel at 3ec6fc84a30c343821b7db3051e1cb51a8153b60.
+All four appear in modules.load. Offsets below are relative to .text.
+
+| Module | SHA-256 |
+| --- | --- |
+| mtk_mdpm_v1.ko | 87078963078aa521d27daa4ec87b14e1d1a5dd8d3793ebf947c14309287c756d |
+| mtk_pbm.ko | 4046813ff64f773b5e7746ff581fe57b2aa1747b37e9412886bc35e8aaeedb95 |
+| ccci_fsm_scp.ko | f0ad4577b1ee1cec9f568e4483ce1e134de8db4ad5a09fff73452507db34ac43 |
+| scp.ko | 1ae790aa9096d231b3a882cf41f52bf9b8bbb817fe87673b07287e90923986af |
+
+The 6.6 CCCI runtime sender calls init_md_section_level at 0x27768
+before ccci_hif_send_data at 0x27774. In 6.12 without CONFIG_MTK_PBM
+the old path left the DBM thresholds zero. Restore the six packed words
+for MT6768 gen 6293 before the existing write barrier. Inferno's
+mdpm_v1/mt6768 tables pack six 5-bit values per word and reproduce the
+stores in init_md1_section_level at 0xbac and 0xbd4.
+
+Use the 4.19 get_smem_start_addr convention. The DBM region starts at
+65360 and spans 176 bytes, including two 8-byte guards. The 6.6 module's
+md1_6293_noncacheable table and 6.12 agree. The 6.6 instruction at
+0x27754 advances x1 by 32 bytes. Adding offsets 0x8c and 0x90 would
+reach the tail guard and the next region on this layout. Use a byte
+offset of 8. Payload indices 20..23, 35 and 36 correspond to DBM byte
+offsets 88, 92, 96, 100, 148 and 152. No voltage or RF limits changed.
+
+The separate PBM policy gets modem on/off notifications through
+kicker_pbm_by_md (0x48c), reads get_md1_power (0x178c) and depends on
+DLPT notifications and CPU frequency QoS. The full policy remains absent.
+The 6.6 SCP state worker checks READY (4) at 0xc48 before setting up
+SCP memory and sending message 0x119 at 0xd30, consistent with Inferno.
+The 6.12 bridge requires an SCP IPI provider and ready notifications.
+No such provider is wired into this build. The READY exchange cannot
+explain a prior timeout by itself. Earlier feature negotiation differs.
+
+ARM64 ECCCI, ccci_util and CCMNI build and relocatable link passed.
+A temporary host harness checked all 176 bytes, neighboring sentinels,
+a short region and another platform. Compare the first HS1/HS2 result
+with the preceding kernel on the same handset using fire-hs2-pair.sh.
+Check mobile data and airplane-mode recovery. Hardware impact unknown.
