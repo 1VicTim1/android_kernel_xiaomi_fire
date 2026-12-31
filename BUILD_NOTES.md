@@ -944,3 +944,15 @@ count matching the length does not prove modem consumption. A result of
 FS can be a continuation. Compare slot and opcode across directions,
 without assuming the last event caused a timeout. No packet bodies are
 stored. Build and device validation deferred.
+
+### MT6768 CCIF boot TX notifications
+
+The 4.19 and 6.6 paths coalesce notifications while the channel is busy.
+If MD has sampled the old producer position and no further packet follows,
+the final response can remain unread. Remember a skipped ring notification
+under the TX lock. At the existing 1 s and 5 s HS2 checks for gen 6293,
+retry on normal control, RPC and FS queues with unread data and a free
+channel. Never replay a packet or force-clear BUSY. Switching rings or
+resetting the queue drops the pending flag. SRAM retains its error path.
+Compare "HS2 notified pending TX" and TX read positions with the first
+handshake trace. This possible race has not been confirmed on hardware.

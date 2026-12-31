@@ -69,6 +69,7 @@ struct md_ccif_queue {
 	atomic_t rx_on_going;
 	int budget;
 	unsigned int ccif_ch;
+	bool notify_pending; /* protected by tx_lock */
 	//struct ccci_modem *modem;
 	//struct ccci_port *napi_port;
 	struct ccci_ringbuf *ringbuf;		/*ringbuf in use*/

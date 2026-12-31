@@ -1073,7 +1073,61 @@ static irqreturn_t md_ccif_isr0(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-/* RX queue work */
+/* Ring and SRAM notifications share the same hardware busy bits. */
+static int md_ccif_send(int channel_id, bool *pending)
+{
+	int busy = 0;
+	struct md_ccif_ctrl *ccif_ctrl = ccci_ccif_ctrl;
+
+	busy = ccif_read32(ccif_ctrl->ccif_ap_base, APCCIF_BUSY);
+	if (pending)
+		*pending = !!(busy & BIT(channel_id));
+	if (busy & (1 << channel_id)) {
+		if (channel_id == H2D_SRAM) {
+			CCCI_ERROR_LOG(0, TAG, "HS1 CCIF SRAM busy, notification not sent\n");
+			return -EBUSY;
+		}
+		CCCI_REPEAT_LOG(0, TAG, "CCIF channel %d busy\n", channel_id);
+	} else {
+		ccif_write32(ccif_ctrl->ccif_ap_base,
+			APCCIF_BUSY, 1 << channel_id);
+		ccif_write32(ccif_ctrl->ccif_ap_base,
+			APCCIF_TCHNUM, channel_id);
+		CCCI_REPEAT_LOG(0, TAG, "CCIF start=0x%x\n",
+			ccif_read32(ccif_ctrl->ccif_ap_base, APCCIF_START));
+	}
+	return 0;
+}
+
+/*
+ * The peer can drain its last observed write pointer before clearing BUSY.
+ * If a producer then skipped the doorbell, no later packet is guaranteed
+ * during HS2. Retry only the notification, never the data or sequence.
+ */
+static void ccif_retry_boot_tx(struct md_ccif_queue *q)
+{
+	struct ccci_ringbuf *rb;
+	u32 rd, wr;
+
+	guard(spinlock_irqsave)(&q->tx_lock);
+	rb = q->ringbuf;
+	if (!q->notify_pending || !rb || rb != q->ringbuf_bak[RB_NORMAL])
+		return;
+	rd = READ_ONCE(rb->tx_control.read);
+	wr = READ_ONCE(rb->tx_control.write);
+	if (rd == wr) {
+		q->notify_pending = false;
+		return;
+	}
+	if (rd >= rb->tx_control.length || wr >= rb->tx_control.length)
+		return;
+
+	md_ccif_send(q->ccif_ch, &q->notify_pending);
+	if (!q->notify_pending)
+		CCCI_NORMAL_LOG(0, TAG, "HS2 notified pending TX q%u %u/%u\n",
+				q->index, rd, wr);
+}
+
 void ccif_check_hs2(unsigned int elapsed_ms)
 {
 	/* MT6768 normal queues: control, RPC and filesystem. */
@@ -1104,6 +1158,7 @@ void ccif_check_hs2(unsigned int elapsed_ms)
 
 		if (!rb || rb != q->ringbuf_bak[RB_NORMAL])
 			continue;
+		ccif_retry_boot_tx(&ctrl->txq[boot_queues[i]]);
 		rd = READ_ONCE(rb->rx_control.read);
 		wr = READ_ONCE(rb->rx_control.write);
 		CCCI_NORMAL_LOG(0, TAG, "HS2 q%u RX=%u/%u TX=%u/%u irq=%llu\n",
@@ -1183,29 +1238,6 @@ static void *ccif_hif_fill_rt_header(unsigned char hif_id, int packet_size,
 }
 
 /* TX: set to HW */
-static int md_ccif_send(unsigned char hif_id, int channel_id)
-{
-	int busy = 0;
-	struct md_ccif_ctrl *ccif_ctrl = ccci_ccif_ctrl;
-
-	busy = ccif_read32(ccif_ctrl->ccif_ap_base, APCCIF_BUSY);
-	if (busy & (1 << channel_id)) {
-		if (channel_id == H2D_SRAM) {
-			CCCI_ERROR_LOG(0, TAG, "HS1 CCIF SRAM busy, notification not sent\n");
-			return -EBUSY;
-		}
-		CCCI_REPEAT_LOG(0, TAG, "CCIF channel %d busy\n", channel_id);
-	} else {
-		ccif_write32(ccif_ctrl->ccif_ap_base,
-			APCCIF_BUSY, 1 << channel_id);
-		ccif_write32(ccif_ctrl->ccif_ap_base,
-			APCCIF_TCHNUM, channel_id);
-		CCCI_REPEAT_LOG(0, TAG, "CCIF start=0x%x\n",
-			ccif_read32(ccif_ctrl->ccif_ap_base, APCCIF_START));
-	}
-	return 0;
-}
-
 static void md_ccif_switch_ringbuf(unsigned char hif_id, enum ringbuf_id rb_id)
 {
 	int i;
@@ -1219,6 +1251,7 @@ static void md_ccif_switch_ringbuf(unsigned char hif_id, enum ringbuf_id rb_id)
 		spin_unlock_irqrestore(&ccif_ctrl->rxq[i].rx_lock, flags);
 
 		spin_lock_irqsave(&ccif_ctrl->txq[i].tx_lock, flags);
+		ccif_ctrl->txq[i].notify_pending = false;
 		ccif_ctrl->txq[i].ringbuf = ccif_ctrl->txq[i].ringbuf_bak[rb_id];
 		spin_unlock_irqrestore(&ccif_ctrl->txq[i].tx_lock, flags);
 	}
@@ -1238,6 +1271,7 @@ static void md_ccif_reset_queue(unsigned char hif_id, unsigned char for_start)
 		//ccif_ctrl->rxq[i].resume_cnt = 0;
 
 		spin_lock_irqsave(&ccif_ctrl->txq[i].tx_lock, flags);
+		ccif_ctrl->txq[i].notify_pending = false;
 		ccci_ringbuf_reset(ccif_ctrl->txq[i].ringbuf, 1); /* TX/OUT/AP2MD */
 		spin_unlock_irqrestore(&ccif_ctrl->txq[i].tx_lock, flags);
 
@@ -1267,7 +1301,7 @@ static int md_ccif_send_data(unsigned char hif_id, int channel_id)
 	default:
 		break;
 	}
-	return md_ccif_send(hif_id, channel_id);
+	return md_ccif_send(channel_id, NULL);
 }
 
 static int md_ccif_op_send_skb(unsigned char hif_id, int qno,
@@ -1326,7 +1360,7 @@ static int md_ccif_op_send_skb(unsigned char hif_id, int qno,
 		ccci_free_skb(skb);
 
 		/* send ccif request */
-		md_ccif_send(hif_id, queue->ccif_ch);
+		md_ccif_send(queue->ccif_ch, &queue->notify_pending);
 		spin_unlock_irqrestore(&queue->tx_lock, flags);
 	} else {
 		spin_unlock_irqrestore(&queue->tx_lock, flags);
