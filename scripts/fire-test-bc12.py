@@ -21,7 +21,7 @@ static int mt6768_port_lock;
 #define usleep_range(a,b) ((void)0)
 static struct { int lock, port_mode, is_host; struct { int speed; } g; } port, *mt6768_port;
 static struct { unsigned cb1, cb2; } fire_chg = {1,2};
-struct fire_charger_state { int online, faults, vbus_mv, vbus_type; };
+struct fire_charger_state { int online, faults, vbus_mv, vbus_type; bool typec_rp; };
 static unsigned lines, calls, fail;
 static void gpio_set_value(unsigned pin, int on) {
     if (on) lines |= pin; else lines &= ~pin;
@@ -36,19 +36,28 @@ static int start(unsigned mask, unsigned val) {
 """
 code += src[src.index("#define  REG02_HVDCP_EN"):src.index("#define REG03")]
 code += usb[usb.index("bool mt6768_musb_route_bc12"):usb.index("static void mt6768_set_port")]
-code += src[src.index("static bool fire_bc12_candidate"):src.index("static void fire_chg_update")]
+code += src[src.index("static bool fire_5v_input"):src.index("static void fire_chg_update")]
 code += r"""
 int main(void) {
     struct fire_charger_state st = {1,0,5000,5};
     for (int type=0; type<8; ++type) {
         st.vbus_type=type;
-        assert(fire_bc12_candidate(&st,false)==(type==0 || type==5 || type==6));
-        assert(!fire_bc12_candidate(&st,true));
+        assert(fire_bc12_candidate(&st)==(type==0 || type==5 || type==6));
+        assert(fire_extra_current(&st,true)==(type==4));
+        assert(!fire_extra_current(&st,false));
+        st.typec_rp=true;
+        assert(!fire_bc12_candidate(&st));
+        assert(fire_extra_current(&st,true));
+        st.typec_rp=false;
     }
     st.vbus_type=5;
-    st.online=0; assert(!fire_bc12_candidate(&st,false));
-    st.online=1; st.faults=1; assert(!fire_bc12_candidate(&st,false));
-    st.faults=0; st.vbus_mv=9000; assert(!fire_bc12_candidate(&st,false));
+    st.online=0; assert(!fire_bc12_candidate(&st));
+    st.online=1; st.faults=1; assert(!fire_bc12_candidate(&st));
+    st.faults=0; st.vbus_mv=9000; assert(!fire_bc12_candidate(&st));
+    st.vbus_type=4;
+    assert(!fire_extra_current(&st,true));
+    st.vbus_mv=5000; st.faults=1;
+    assert(!fire_extra_current(&st,true));
     assert(fire_bc12_detect()==-EBUSY);
     mt6768_port=&port;
     assert(fire_bc12_detect()==-EBUSY);

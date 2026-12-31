@@ -899,3 +899,14 @@ No UI changes. Host tests exercise setup failures and USB reporting.
 All seven tests and ARM64 battery, charger, HUSB311 and MUSB partial link
 passed with CM4 and MD power enabled. On hardware check port0 power mode,
 usb/usb_type and usb/input_current_limit together on each cable orientation.
+
+### Second BC1.2 attempt and 5 V dedicated sources
+
+Allow two detection windows per attachment, two seconds apart. A failed
+power-good check in the first window can recover in the second. Stop on
+an active USB connection, confirmed Rp or known BC1.2 type. Treat SYV690
+type 4 at 4.5–5.5 V with PG, VBUS_GD and no faults as a dedicated supply
+within the 1500 mA ceiling. No HVDCP negotiation. Unconfirmed type 5/6
+sources still use <=500 mA. The same type 5 appeared on both laptop and
+wall power. Check both cases with a USB meter, plus unplug during retry.
+Seven host tests and ARM64 partial link passed. No device test yet.

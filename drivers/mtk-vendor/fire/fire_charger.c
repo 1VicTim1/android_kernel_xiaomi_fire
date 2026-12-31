@@ -78,7 +78,7 @@ static struct {
 	unsigned int retries;
 	atomic_t irq_pending;
 	bool bc12_available;
-	bool bc12_done;
+	unsigned int bc12_left;
 	unsigned int cb1, cb2;
 	unsigned long bc12_after;
 	bool ready;
@@ -140,7 +140,7 @@ void fire_charger_typec_current(bool high)
 #endif
 
 /* Even a 3 A Rp advertisement is subject to the 1.5 A board ceiling. */
-static int fire_set_input_limit(unsigned int type, bool high_rp, int *limit_ma)
+static int fire_set_input_limit(unsigned int type, bool extra_current, int *limit_ma)
 {
 	unsigned int reg, old, target;
 	int ret;
@@ -150,7 +150,7 @@ static int fire_set_input_limit(unsigned int type, bool high_rp, int *limit_ma)
 		return ret;
 	old = FIELD_GET(REG00_IINLIM, reg);
 	target = min(fire_chg.iinlim, (1500U - 100) / 50);
-	if (type != 2 && type != 3 && !high_rp)
+	if (type != 2 && type != 3 && !extra_current)
 		target = min3(old, target, (500U - 100) / 50);
 	if (target != old) {
 		ret = regmap_update_bits(fire_chg.map, REG00, REG00_IINLIM,
@@ -193,10 +193,20 @@ static int fire_bc12_init(struct device *dev)
 	return 0;
 }
 
-static bool fire_bc12_candidate(const struct fire_charger_state *st, bool high_rp)
+static bool fire_5v_input(const struct fire_charger_state *st)
 {
-	return st->online && !st->faults && !high_rp &&
-	       st->vbus_mv >= 4500 && st->vbus_mv <= 5500 &&
+	return st->online && !st->faults && st->vbus_mv >= 4500 && st->vbus_mv <= 5500;
+}
+
+static bool fire_extra_current(const struct fire_charger_state *st, bool power_good)
+{
+	/* A 5 V HVDCP result identifies a dedicated charger without raising VBUS. */
+	return power_good && fire_5v_input(st) && (st->typec_rp || st->vbus_type == 4);
+}
+
+static bool fire_bc12_candidate(const struct fire_charger_state *st)
+{
+	return fire_5v_input(st) && !st->typec_rp &&
 	       (st->vbus_type == 0 || st->vbus_type == 5 || st->vbus_type == 6);
 }
 
@@ -227,7 +237,7 @@ static void fire_chg_update(void)
 {
 	struct fire_charger_state st = {};
 	unsigned int r0b, r0c, r0e, r11, r12;
-	bool cable, usb_changed, changed, high_rp;
+	bool cable, usb_changed, changed, power_good;
 
 	if (regmap_read(fire_chg.map, REG0B, &r0b) ||
 	    regmap_read(fire_chg.map, REG0C, &r0c) ||
@@ -249,16 +259,14 @@ static void fire_chg_update(void)
 	st.vbus_mv = st.online ? 2600 + 100 * FIELD_GET(REG11_VBUSV, r11) : 0;
 	st.ichg_ma = 50 * FIELD_GET(REG12_ICHGR, r12);
 
-	/* Only use Type-C current on a powered 5 V input with no fault. */
+	power_good = (r0b & REG0B_PG_STAT) && (r11 & REG11_VBUS_GD);
 	mutex_lock(&fire_chg_lock);
 	if (!st.online || time_after_eq(jiffies, fire_chg.rp_until))
 		fire_chg.high_rp = false;
 	st.typec_rp = fire_chg.high_rp;
-	high_rp = st.typec_rp && !st.faults &&
-		  (r0b & REG0B_PG_STAT) && (r11 & REG11_VBUS_GD) &&
-		  st.vbus_mv >= 4500 && st.vbus_mv <= 5500;
 	mutex_unlock(&fire_chg_lock);
-	if (fire_set_input_limit(st.online ? st.vbus_type : 0, high_rp,
+	if (fire_set_input_limit(st.online ? st.vbus_type : 0,
+				 fire_extra_current(&st, power_good),
 				 st.online ? &st.input_limit_ma : NULL))
 		pr_warn_ratelimited("fire-charger: cannot verify input limit\n");
 
@@ -281,7 +289,7 @@ static void fire_chg_update(void)
 	}
 	mutex_lock(&fire_chg_lock);
 	if (cable) {
-		fire_chg.bc12_done = false;
+		fire_chg.bc12_left = 2;
 		fire_chg.bc12_after = jiffies + 2 * HZ;
 	}
 	if (cable && st.online)
@@ -315,20 +323,26 @@ static void fire_chg_update(void)
 	if (!st.online)
 		__pm_relax(fire_chg.ws);
 
-	/* Give an attached host time to enumerate before touching D+/D-. */
-	if (fire_chg.bc12_available && !fire_chg.bc12_done && st.online) {
-		if (time_before(jiffies, fire_chg.bc12_after)) {
+	/* Allow enumeration first. A transient PG/ADC miss must not use up
+	 * the only chance to classify a newly attached adapter.
+	 */
+	if (fire_chg.bc12_available && fire_chg.bc12_left && st.online) {
+		if (st.typec_rp || (st.vbus_type >= 1 && st.vbus_type <= 4)) {
+			fire_chg.bc12_left = 0;
+		} else if (time_before(jiffies, fire_chg.bc12_after)) {
 			fire_chg.retries = 1;
 		} else {
-			fire_chg.bc12_done = true;
-			if (fire_bc12_candidate(&st, high_rp) &&
-			    (r11 & REG11_VBUS_GD) && (r0b & REG0B_PG_STAT)) {
+			fire_chg.bc12_left--;
+			if (power_good && fire_bc12_candidate(&st)) {
 				int ret = fire_bc12_detect();
 
+				if (ret == -EBUSY)
+					fire_chg.bc12_left = 0;
 				pr_info("fire-charger: BC1.2 retry type %u ret=%d\n",
 					st.vbus_type, ret);
-				fire_chg.retries = 4;
 			}
+			fire_chg.bc12_after = jiffies + 2 * HZ;
+			fire_chg.retries = 1;
 		}
 	}
 }
