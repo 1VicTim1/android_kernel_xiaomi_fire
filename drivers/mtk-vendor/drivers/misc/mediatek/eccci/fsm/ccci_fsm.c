@@ -476,12 +476,17 @@ static void fsm_routine_exception(struct ccci_fsm_ctl *ctl,
 	/* 2. check EE reason */
 	switch (reason) {
 	case EXCEPTION_HS1_TIMEOUT:
-		CCCI_ERROR_LOG(0, FSM, "MD_BOOT_HS1_FAIL!\n");
-		fsm_md_bootup_timeout_handler(&ctl->ee_ctl);
-		break;
 	case EXCEPTION_HS2_TIMEOUT:
-		CCCI_ERROR_LOG(0, FSM, "MD_BOOT_HS2_FAIL!\n");
+		if (reason == EXCEPTION_HS1_TIMEOUT)
+			CCCI_ERROR_LOG(0, FSM, "MD_BOOT_HS1_FAIL!\n");
+		else
+			CCCI_ERROR_LOG(0, FSM, "MD_BOOT_HS2_FAIL!\n");
+
+		/* Dumpers need the original handshake stage. Afterwards publish
+		 * the failure to ports and state readers as well as the monitor.
+		 */
 		fsm_md_bootup_timeout_handler(&ctl->ee_ctl);
+		fsm_broadcast_state(ctl, EXCEPTION);
 		break;
 	case EXCEPTION_MD_NO_RESPONSE:
 		CCCI_ERROR_LOG(0, FSM, "MD_NO_RESPONSE!\n");

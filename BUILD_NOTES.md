@@ -910,3 +910,13 @@ within the 1500 mA ceiling. No HVDCP negotiation. Unconfirmed type 5/6
 sources still use <=500 mA. The same type 5 appeared on both laptop and
 wall power. Check both cases with a USB meter, plus unplug during retry.
 Seven host tests and ARM64 partial link passed. No device test yet.
+
+### MD1 handshake timeout state
+
+A timeout set curr_state to CCCI_FSM_EXCEPTION while md_state remained
+BOOT_WAITING_FOR_HS1 or BOOT_WAITING_FOR_HS2. The public state getter
+therefore kept returning MD_STATE_BOOTING. Publish EXCEPTION through the
+normal port, HIF and kernel receiver path after the existing dumpers have
+read the original handshake stage. This does not supply a missing HS2.
+Device check pending. On a timeout compare md1_boot, the exception event
+and the state reported to Android. Check a fresh radio start after stop.
