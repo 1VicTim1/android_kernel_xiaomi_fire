@@ -738,3 +738,22 @@ ADB and fastbootd, suspend, replug, a USB-A DCP, a C-to-C adapter and
 the soldering iron supply. Check fire-charger BC1.2 retry, type, iinlim
 and USB meter readings. A host starting enumeration during the brief
 switch window may have to retry. An existing USB connection must survive.
+
+### MT6768 MD1 SPM fallback
+
+Fire 6.6 MTK_INTERNAL_SPM.ko registers sleep and clock callbacks missing
+from the monolithic port. On MT6768 gen 6293 with the sleep resource at
+0x10006000, use built-in equivalents when no external provider is present.
+spm_is_md1_sleep at 0x8250 tests PCM_REG13_DATA bit 2 clear. The flight
+mode stop path uses this check. spm_ap_mdsrc_req at 0x82b0 and Inferno
+mt6768/mtk_spm_utils.c agree on service 0xc2000223, the optional 3 ms
+settle when bit 3 is clear and up to 10 ms for ACK at 0x430 bit 4.
+Keep CCCI as the primary clock service. Pair nested fallback requests
+with a final SPM release and poll outside the spinlock.
+
+Build and device validation pending. Check dmesg for "MT6768 MD1 SPM"
+on first start and "using SPM" on a rejected primary clock request.
+Compare md1_boot and LTE registration across cold boots on both phones.
+Cycle airplane mode and check for sleep timeouts, clock ACK timeouts
+and radio recovery. Register dumps can request clocks after a failure.
+A fallback message after HS2 timeout does not establish causality.

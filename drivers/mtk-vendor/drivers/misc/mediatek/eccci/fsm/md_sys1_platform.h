@@ -157,6 +157,7 @@ extern void mtk_emidbg_dump(void);
 
 #define MD_IN_DEBUG(md) (0)
 
+int fire_md1_sleep_state(void);
 extern unsigned int ccci_get_hs2_done_status(void);
 extern void reset_modem_hs2_status(void);
 unsigned int ccci_get_ap_plat(void);

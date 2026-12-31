@@ -60,6 +60,7 @@ EXPORT_SYMBOL(ccci_set_spm_md_sleep_cb);
 
 bool spm_is_md1_sleep_ccci(void)
 {
+	int asleep;
 	struct arm_smccc_res res;
 
 	if ((md_cd_plat_val_ptr.md_gen < 6295) && s_spm_md_sleep_callback) {
@@ -67,6 +68,10 @@ bool spm_is_md1_sleep_ccci(void)
 				__func__, md_cd_plat_val_ptr.md_gen);
 		return s_spm_md_sleep_callback();
 	}
+	asleep = fire_md1_sleep_state();
+	if (asleep >= 0)
+		return asleep;
+
 	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, MD_CLOCK_REQUEST,
 		MD_GET_SLEEP_MODE, 0, 0, 0, 0, 0, &res);
 

@@ -180,7 +180,110 @@ static int md_cd_io_remap_md_side_register(struct ccci_modem *md)
 	return 0;
 }
 
+/* MT6768 PCM_REG13_DATA and AP_MDSRC_REQ match Fire's 6.6 SPM. */
+#define FIRE_PCM_REG13_DATA 0x134
+#define FIRE_MD1_SRCCLKENA BIT(2)
+#define FIRE_MD1_APSRC_REQ BIT(3)
+#define FIRE_AP_MDSRC_REQ 0x430
+#define FIRE_AP_MDSRC_ACK BIT(4)
+#define FIRE_SPM_DVS_LEVEL 0x6b4
+#define FIRE_SIP_AP_MDSRC_REQ MTK_SIP_SMC_CMD(0x223)
+
+static DEFINE_SPINLOCK(fire_spm_lock);
+static void __iomem *fire_spm;
+static unsigned int fire_mdsrc_users;
+static unsigned int fire_primary_users;
 static void (*s_md_clock_src_callback)(u8 set);
+
+static int fire_spm_field(unsigned int offset, unsigned int mask)
+{
+	guard(spinlock_irqsave)(&fire_spm_lock);
+	if (!fire_spm)
+		return -ENODEV;
+	return (readl(fire_spm + offset) & mask) >> __ffs(mask);
+}
+
+int fire_md1_sleep_state(void)
+{
+	int active = fire_spm_field(FIRE_PCM_REG13_DATA, FIRE_MD1_SRCCLKENA);
+
+	return active < 0 ? active : !active;
+}
+
+static void fire_mdsrc_smc(bool set)
+{
+	struct arm_smccc_res res;
+
+	arm_smccc_smc(FIRE_SIP_AP_MDSRC_REQ, set, 0, 0, 0, 0, 0, 0, &res);
+	if (res.a0)
+		pr_warn_ratelimited("CCCI: SPM MD1 clock set=%d returned %#lx\n",
+				    set, res.a0);
+}
+
+/* Once the primary request fails, pair nested users and the last release
+ * with the same SPM service. Register dumps can run in atomic context.
+ */
+static bool mdsrc_request(int set, struct arm_smccc_res *res)
+{
+	int i;
+
+	if (ap_plat_info != 6768 || md_cd_plat_val_ptr.md_gen != 6293) {
+		arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, MD_CLOCK_REQUEST,
+			      MD_REG_AP_MDSRC_REQ, set, 0, 0, 0, 0, res);
+		return false;
+	}
+
+	scoped_guard(spinlock_irqsave, &fire_spm_lock) {
+		if (!fire_mdsrc_users) {
+			arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, MD_CLOCK_REQUEST,
+				      MD_REG_AP_MDSRC_REQ, set, 0, 0, 0, 0, res);
+			if (!fire_spm || s_md_clock_src_callback)
+				return false;
+			if (!set) {
+				if (fire_primary_users)
+					fire_primary_users--;
+				return false;
+			}
+			/* Never switch services under an outstanding CCCI user. */
+			if (!res->a0 || fire_primary_users) {
+				fire_primary_users++;
+				return false;
+			}
+			pr_info_ratelimited("CCCI: MD1 clock request %#lx, using SPM\n",
+					    res->a0);
+		}
+		if (!set) {
+			if (!--fire_mdsrc_users)
+				fire_mdsrc_smc(false);
+			return true;
+		}
+		fire_mdsrc_users++;
+		fire_mdsrc_smc(true);
+	}
+
+	if (!fire_spm_field(FIRE_PCM_REG13_DATA, FIRE_MD1_APSRC_REQ))
+		mdelay(3);
+	for (i = 0; i <= 10; i++) {
+		if (fire_spm_field(FIRE_AP_MDSRC_REQ, FIRE_AP_MDSRC_ACK))
+			return true;
+		if (i < 10)
+			mdelay(1);
+	}
+	pr_warn_ratelimited("CCCI: SPM MD1 clock ACK timeout\n");
+	return true;
+}
+
+static void fire_unmap_spm(void *data)
+{
+	guard(spinlock_irqsave)(&fire_spm_lock);
+	if (fire_spm != data)
+		return;
+	if (fire_mdsrc_users)
+		fire_mdsrc_smc(false);
+	fire_primary_users = 0;
+	fire_mdsrc_users = 0;
+	fire_spm = NULL;
+}
 
 void ccci_set_spm_mdsrc_cb(void (*md_clock_src_cb)(u8 set))
 {
@@ -193,8 +296,9 @@ void md_cd_lock_modem_clock_src(int locked)
 	int settle;
 	struct arm_smccc_res res = {0};
 
-	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, MD_CLOCK_REQUEST,
-		MD_REG_AP_MDSRC_REQ, locked, 0, 0, 0, 0, &res);
+	if (mdsrc_request(locked, &res))
+		return;
+
 	if (res.a0) {
 		if (locked)
 			CCCI_ERROR_LOG(-1, TAG,
@@ -205,7 +309,6 @@ void md_cd_lock_modem_clock_src(int locked)
 	}
 
 	if (res.a0 && md_cd_plat_val_ptr.md_gen < 6295) {
-		CCCI_ERROR_LOG(-1, TAG, "[md_gen < 6295] using spm\n");
 		if (s_md_clock_src_callback)
 			s_md_clock_src_callback(locked);
 		return;
@@ -429,11 +532,6 @@ static void md_cd_dump_debug_register(struct ccci_modem *md, bool isr_skip_dump)
 	atomic_set(&reg_dump_ongoing, 0);
 }
 
-/* MT6768 SPM_DVS_LEVEL, as in the Xiaomi 4.19 and 6.6 k68 headers.
- * Bits 23:16 are a firmware level, not a voltage in microvolts.
- */
-#define FIRE_SPM_DVS_LEVEL 0x6b4
-static void __iomem *fire_dvs;
 static DEFINE_MUTEX(fire_sample_lock);
 static char fire_first_boot[2048];
 static size_t fire_used;
@@ -457,16 +555,26 @@ static void fire_map_spm(struct device *dev)
 {
 	struct device_node *np;
 	struct resource res;
+	void __iomem *base;
 
 	if (ap_plat_info != 6768 || md_cd_plat_val_ptr.md_gen != 6293)
 		return;
 	np = of_find_compatible_node(NULL, NULL, "mediatek,sleep");
 	if (!np)
 		return;
-	if (!of_address_to_resource(np, 0, &res) && res.start == 0x10006000 &&
-	    resource_size(&res) >= FIRE_SPM_DVS_LEVEL + sizeof(u32))
-		fire_dvs = devm_ioremap(dev, res.start + FIRE_SPM_DVS_LEVEL, sizeof(u32));
+	if (of_address_to_resource(np, 0, &res) || res.start != 0x10006000 ||
+	    resource_size(&res) < FIRE_SPM_DVS_LEVEL + sizeof(u32)) {
+		of_node_put(np);
+		return;
+	}
 	of_node_put(np);
+	base = devm_ioremap(dev, res.start, FIRE_SPM_DVS_LEVEL + sizeof(u32));
+	if (!base || devm_add_action_or_reset(dev, fire_unmap_spm, base))
+		return;
+
+	dev_info(dev, "MT6768 MD1 SPM sleep and clock fallback available\n");
+	guard(spinlock_irqsave)(&fire_spm_lock);
+	fire_spm = base;
 }
 
 static void md1_pmic_setting_init(struct platform_device *plat_dev)
@@ -1852,11 +1960,10 @@ static void md1_watch_start(void)
 void md1_log_boot_voltage(const char *stage, bool final)
 {
 	int i, active_uv = -ENODATA, enabled = -ENODATA, target_uv = -ENODATA;
-	int spm = -ENODATA;
+	int spm;
 	s64 us = ktime_to_us(ktime_get());
 
-	if (fire_dvs)
-		spm = (readl(fire_dvs) >> 16) & 0xff;
+	spm = fire_spm_field(FIRE_SPM_DVS_LEVEL, GENMASK(23, 16));
 
 	for (i = 0; i < ARRAY_SIZE(md_reg_table); i++) {
 		struct regulator *reg = md_reg_table[i].reg_ref;
