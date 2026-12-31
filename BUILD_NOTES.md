@@ -632,6 +632,48 @@ and releases the MD VCORE vote on failed start. A PMIC/regmap write count
 of zero still cannot see secure firmware, SPM/PMIC_WRAP, or MD-originated
 changes. No new root cause or safe VMODEM policy change is established.
 
+### 6.6 Fire module reverse engineering (binary)
+Inspected the AArch64 modules from the 6.6 Fire dump at GitLab commit
+`289bed2a2301f0fe413ff13080c7a5520aea628f` (vermagic
+`6.6.58-android15-8-g33c1ba9ffede-4k`). SHA-256:
+
+| Module | SHA-256 |
+| --- | --- |
+| `ccci_md_all.ko` | `01a34314a871a004c0df02712284ac8dc059dba0597054069926fcb5b2687408` |
+| `MTK_INTERNAL_SPM.ko` | `bdc196007944210ad32f0f7aa675bfd82fa7148c99f02d535ed11d20426082a1` |
+| `dvfsrc-opp-mt6768.ko` | `04030c3c05603f4828d339586b93aaa07a373081de2774453f9a0e6acb967d2f` |
+| `mtk_dramc.ko` | `c23b7492f02dcd7a62e4e2e72b8016c12b8b9ec77804fb37fe82d16b6dd8775e` |
+
+`ccci_md_all.ko`'s `md_cd_power_on()` has regulator set/sync/get-voltage
+paths and several direct `__arm_smccc_smc()` calls. The module also contains
+the corresponding Vmodem/Vsram set and sync diagnostics. Therefore, a zero
+Linux regmap-write count cannot establish that the CCCI boot path made no
+power-control request. The SMC call sites are confirmed by relocations, but
+their full firmware command semantics and effects are not decoded here.
+`md_cd_vcore_config()` also has a regulator-based path that enumerates voltage
+steps and programs/reads back its selected regulator; the exact branch depends
+on platform and hold state. This is separate evidence from the 4.19 source
+comparison and should not be collapsed into a claim that one interface owns
+all VMODEM changes.
+
+In `dvfsrc-opp-mt6768.ko`, probe queries the three DRAM frequency steps and
+passes them to SMCCC service `0xC200022A` with subcommand 16, then selects an
+SPM profile from DDR type and the first frequency and requests SPM DVFSRC init
+with subcommand 0. Probe does not check the SMC return before returning
+success. Unsupported type/rate combinations leave profile `-1`, which is
+still passed to firmware. This is a confirmed defensive gap in the 6.6
+binary, not proof that Fire's supported DRAM table takes that path. The 6.12
+source implementation validates the profile and SMC status; retain that
+behavior rather than copying the 6.6 probe weakness.
+
+`MTK_INTERNAL_SPM.ko` exports `spm_dvfs_pwrap_cmd()`, which submits its two
+arguments to SMCCC service `0xC2000226` (subcommand 3). It also imports CCCI
+callbacks for MD sleep and source-clock requests. The symbol/API evidence
+establishes an SPM secure-firmware path, but does not show that the DVFSRC
+command is the same operation as CCCI's MD1 startup SMCs or the VMODEM selector
+readback. Keep the current 6.12 passive HS2 sampling and avoid inferring a
+voltage fix from selector readings alone.
+
 ### MT6768 modem AUXADC
 MoonL1ght 17.0 vendor modules (61aa403) use calibrated ADC codes for
 MD RPC. Fire DT selects mt6765-auxadc, channel 2, NVMEM offset 0x1a8,
