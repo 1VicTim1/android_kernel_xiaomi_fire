@@ -275,7 +275,7 @@ int ccci_ringbuf_readable(struct ccci_ringbuf *ringbuf)
 		return -CCCI_RINGBUF_PARAM_ERR;
 	}
 	read = (unsigned int)(ringbuf->rx_control.read);
-	write = (unsigned int)(ringbuf->rx_control.write);
+	write = READ_ONCE(ringbuf->rx_control.write);
 	length = (unsigned int)(ringbuf->rx_control.length);
 	rx_buffer = ringbuf->buffer;
 	size = write - read;
@@ -293,6 +293,8 @@ int ccci_ringbuf_readable(struct ccci_ringbuf *ringbuf)
 			"read length err, read = 0x%x length = 0x%x\n", read, length);
 		return -CCCI_RINGBUF_PARAM_ERR;
 	}
+	/* MD publishes the write cursor after the packet in shared memory. */
+	dma_rmb();
 	CCIF_RBF_READ(rx_buffer, outptr, CCIF_HEADER_LEN, read, length);
 	if (header[0] != CCIF_PKG_HEADER) {
 		CCCI_NORMAL_LOG(0, TAG,
@@ -378,7 +380,9 @@ void ccci_ringbuf_move_rpointer(struct ccci_ringbuf *ringbuf,
 	read = (((read + 7) >> 3) << 3);
 	if (read >= length)
 		read -= length;
-	ringbuf->rx_control.read = read;
+	/* Complete packet loads before MD may reuse the consumed space. */
+	mb();
+	WRITE_ONCE(ringbuf->rx_control.read, read);
 }
 
 void ccci_ringbuf_reset(struct ccci_ringbuf *ringbuf, int dir)

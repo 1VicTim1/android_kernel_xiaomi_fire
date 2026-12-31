@@ -965,3 +965,11 @@ separate busy flag which could stay set on early return without per-MD
 data. Compare first HS1 traces and Q0 IRQ counts on the new build.
 A zero Q0 interrupt count cannot be explained by worker scheduling alone.
 Validation pending.
+
+### CCIF shared RX memory
+
+Order header and payload reads after observing the MD producer cursor.
+Finish reads before returning space to MD. Linux queue locks alone do
+not synchronize the modem. No wire format or ring size changes. Check
+for bad header/footer messages during startup and sustained traffic.
+Validation pending.
