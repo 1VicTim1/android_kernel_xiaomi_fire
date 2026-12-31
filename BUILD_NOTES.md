@@ -1034,3 +1034,54 @@ Three charger tests also passed. SYV690 CB1/CB2 routing, FORCE_DPDM
 and the 2 s retry match Inferno. 6.12 bounds the status wait, returns
 the lines to USB and does not request HVDCP. Check wall power with
 the fca3c8bdb changes on device. No confirmation of HS2 or DCP yet.
+
+## Fire SYV690 fast charging, fixed PD and HVDCP
+
+Reference material from MoonL1ght-Team/android_device_xiaomi_fire-kernel
+3ec6fc84a30c343821b7db3051e1cb51a8153b60 includes the 6.6 SYV690 and
+rt1711h modules. The stock HVDCP worker checks charger type 4 and VBUS,
+then programs VINDPM code 0x34. The board DT supplies the 9 V / 2 A sink
+PDO, 10 V ceiling and AC limits of 2 A input and 2.3 A battery current.
+The SYV690 overlay USB defaults are 1500/1550 mA. The 4.19 driver also
+uses the DP/DM switch and charger detection bits.
+
+* HUSB311 (2e99/0311) with the matching legacy PD data and IRQ uses
+  Linux TCPCI/TCPM as a fixed 5/9 V sink in the gadget build. Other IDs
+  keep legacy CC detection. No PPS, 12/20 V request or source mode.
+* SYV690 PN1 attempts HVDCP on a dedicated adapter after BC1.2 when
+  USB data is idle and there is no PD or elevated Type-C advertisement.
+  Check type 4 and 8.0–9.9 V before using the elevated HVDCP budget.
+  Limit PD draw by the contract and check measured VBUS. Ramp the input,
+  back off on voltage regulation and verify programmed current limits.
+  The battery register rounds 2300 down to 2240 mA. Voltage settings
+  for the cell are unchanged. Input capability is not battery power.
+* The conservative thermal policy permits high current from 15 to below
+  42 C with hysteresis. Pause at or below 0 C, at or above 45 C, with
+  missing/stale NTC data or above 9.9 V input. Verify NTC calibration
+  against a known good build before sustained charging tests.
+
+Use the existing gki_defconfig and fire_6_12.fragment. Verified built-in
+FIRE_CHARGER, MEDIATEK_MT6359_AUXADC, TYPEC_TCPCI and TYPEC_TCPM.
+Built the ARM64 Fire directory, MediaTek MUSB and TCPM objects, checked
+Fire archive membership and a partial ld.lld link. All ten host tests
+passed via `for t in scripts/fire-test-*.py; do python3 "$t" || exit 1; done`.
+These include simulated charger I/O and Linux TCPM request selection.
+No full boot image or hardware verification in this run.
+
+### Hardware checks
+
+Rebuild bootimage in a configured Android shell. With a cool battery
+at 20–50%, test each source separately for two minutes with the screen
+off, then reconnect ADB without rebooting and save the last 40 samples.
+
+    adb shell 'cat /sys/bus/i2c/devices/*-006a/charge_history'
+    adb shell 'dmesg | grep -Ei "fire-charger|fire-pd|HUSB311|TCPM"'
+
+Use a userdebug root shell if required. For a USB-C PD adapter offering
+9 V expect pd_mv 9000. For a compatible USB-A HVDCP adapter expect hv 1.
+Both require measured vbus_mv near 9000 and fault 0. Check temp_dc in
+tenths of a degree, reg13 bit 7 for voltage regulation (-1 unavailable)
+and compare ichg_adc_ma with ichg_set_ma. iinlim_ma is a limit. Measure
+actual input watts with a protocol-compatible USB meter. Check fallback
+to 5 V, unplug/replug, both cable orientations, suspend/wake and ADB
+enumeration on a data port. Stop on abnormal heat, voltage or faults.

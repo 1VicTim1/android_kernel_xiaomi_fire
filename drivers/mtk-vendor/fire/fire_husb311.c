@@ -25,6 +25,7 @@
 #define TCPC_POWER_VBUS_PRES	BIT(2)
 
 struct fire_husb311 {
+	struct fire_pd *pd;
 	struct i2c_client *client;
 	struct typec_port *port;
 	struct typec_partner *partner;
@@ -197,6 +198,15 @@ static int fire_husb311_probe(struct i2c_client *client)
 	chip->client = client;
 	i2c_set_clientdata(client, chip);
 
+#if IS_BUILTIN(CONFIG_TYPEC_TCPCI) && IS_BUILTIN(CONFIG_FIRE_CHARGER)
+	/* Match the controller itself, not just the shared DT compatible. */
+	if (vid == 0x2e99 && i2c_smbus_read_word_data(client, 0x02) == 0x0311) {
+		ret = fire_pd_start(client, &chip->pd);
+		if (!ret || ret == -EPROBE_DEFER)
+			return ret;
+		dev_warn(&client->dev, "TCPM unavailable (%d), using CC detection\n", ret);
+	}
+#endif
 	cap.type = TYPEC_PORT_DRP;
 	cap.data = TYPEC_PORT_DRD;
 	cap.revision = 0x0120;
@@ -226,6 +236,13 @@ static int fire_husb311_probe(struct i2c_client *client)
 static void fire_husb311_remove(struct i2c_client *client)
 {
 	struct fire_husb311 *chip = i2c_get_clientdata(client);
+
+#if IS_BUILTIN(CONFIG_TYPEC_TCPCI) && IS_BUILTIN(CONFIG_FIRE_CHARGER)
+	if (chip->pd) {
+		fire_pd_stop(chip->pd);
+		return;
+	}
+#endif
 	cancel_delayed_work_sync(&chip->poll_work);
 	fire_charger_typec_current(false);
 	if (chip->partner)

@@ -43,6 +43,7 @@ static int fire_gauge_soc_save(int value) {
     rtc=value;
     return 0;
 }
+static void fire_charger_temp(int dc, bool valid) { assert(!valid); }
 static int fire_bat_ntc_dc(int v) { return 250; }
 """
 code += section("#define FIRE_BAT_POLL", "static int fire_adc_mv")

@@ -22,3 +22,6 @@ obj-y += fire_accdet.o
 obj-y += fire_husb311.o
 obj-y += fire_ion.o
 obj-$(CONFIG_FIRE_MD_POWER) += fire_pbm.o
+ifeq ($(CONFIG_TYPEC_TCPCI),y)
+obj-$(CONFIG_FIRE_CHARGER) += fire_pd.o
+endif

@@ -55,7 +55,7 @@ struct fire_battery {
 	int vbat_mv, vcdt_mv, temp_dc;
 	int ma;			/* gauge current, + while charging */
 	bool have_gauge;
-	bool sample_valid;
+	bool sample_valid, temp_valid;
 	int charge;		/* 0.1 mAh left */
 	int car_ref, charge_ref;	/* counter and charge at the anchor */
 	int empty_cnt;
@@ -149,10 +149,11 @@ static void fire_battery_update(struct fire_battery *fb)
 		fb->vbat_mv = mv;
 	if (!fire_adc_mv(fb->adc, MT6358_AUXADC_VCDT, &mv))
 		fb->vcdt_mv = mv;
-	if (!fire_adc_mv(fb->adc, MT6358_AUXADC_BAT_TEMP, &mv))
+	fb->temp_valid = !fire_adc_mv(fb->adc, MT6358_AUXADC_BAT_TEMP, &mv) &&
+			 mv > 0 && mv < 1800;
+	if (fb->temp_valid)
 		fb->temp_dc = fire_bat_ntc_dc(mv);
-	else
-		fb->temp_dc = 250;
+	fire_charger_temp(fb->temp_dc, fb->temp_valid);
 
 	if (fire_gauge_read(&ma, &car)) {
 		if (fb->empty_cnt == 1)
@@ -294,7 +295,10 @@ static int fire_bat_get(struct power_supply *psy, enum power_supply_property psp
 		val->intval = 1;
 		break;
 	case POWER_SUPPLY_PROP_HEALTH:
-		val->intval = POWER_SUPPLY_HEALTH_GOOD;
+		val->intval = !fb->temp_valid ? POWER_SUPPLY_HEALTH_UNKNOWN :
+			      fb->temp_dc >= 450 ? POWER_SUPPLY_HEALTH_OVERHEAT :
+			      fb->temp_dc <= 0 ? POWER_SUPPLY_HEALTH_COLD :
+			      POWER_SUPPLY_HEALTH_GOOD;
 		break;
 	case POWER_SUPPLY_PROP_TECHNOLOGY:
 		val->intval = POWER_SUPPLY_TECHNOLOGY_LIPO;
@@ -303,6 +307,8 @@ static int fire_bat_get(struct power_supply *psy, enum power_supply_property psp
 		val->intval = fb->vbat_mv * 1000;
 		break;
 	case POWER_SUPPLY_PROP_TEMP:
+		if (!fb->temp_valid)
+			return -ENODATA;
 		val->intval = fb->temp_dc;
 		break;
 	case POWER_SUPPLY_PROP_CAPACITY:
@@ -325,6 +331,9 @@ static enum power_supply_usb_type fire_usb_type(const struct fire_charger_state 
 {
 	if (!st->online)
 		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
+
+	if (st->pd)
+		return POWER_SUPPLY_USB_TYPE_PD;
 
 	/* A confirmed Type-C current advertisement is independent of BC1.2. */
 	if (st->typec_rp)
@@ -363,8 +372,10 @@ static int fire_usb_get(struct power_supply *psy, enum power_supply_property psp
 		if (psp == POWER_SUPPLY_PROP_VOLTAGE_NOW)
 			val->intval = st.vbus_mv * 1000;
 		else if (psp == POWER_SUPPLY_PROP_VOLTAGE_MAX)
-			/* Nominal USB budget. No high-voltage negotiation. */
-			val->intval = st.input_limit_ma ? 5000000 : 0;
+			val->intval = !st.input_limit_ma ? 0 :
+				      st.hvdcp || (st.pd && st.contract_mv == 9000 &&
+						   st.vbus_mv >= 8000 && st.vbus_mv <= 9900) ?
+				      9000000 : 5000000;
 		else
 			val->intval = st.input_limit_ma * 1000;
 		break;
@@ -416,7 +427,8 @@ static const struct power_supply_desc fire_usb_desc = {
 		     BIT(POWER_SUPPLY_USB_TYPE_SDP) |
 		     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
 		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
-		     BIT(POWER_SUPPLY_USB_TYPE_C),
+		     BIT(POWER_SUPPLY_USB_TYPE_C) |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD),
 	.properties = fire_usb_props,
 	.num_properties = ARRAY_SIZE(fire_usb_props),
 	.get_property = fire_usb_get,
