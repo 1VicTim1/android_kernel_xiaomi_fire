@@ -17,6 +17,12 @@ for attr in spm_boot md1_boot; do
     done
     [ "$found" = 1 ] || echo "$attr unavailable"
 done
+echo '== First HS1 request trace =='
+if [ -r /proc/fire_md1_requests ]; then
+    cat /proc/fire_md1_requests
+else
+    echo 'Trace unavailable. Requires a kernel with the trace and a permitted root shell.'
+fi
 echo '== Current boot only =='
 if dmesg >/dev/null 2>&1; then
     dmesg | grep -iE "$pattern" || echo 'No matching dmesg records'

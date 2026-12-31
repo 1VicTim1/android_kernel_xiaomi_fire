@@ -928,3 +928,19 @@ items coalesce. Release previously enabled CCIF2 clocks on partial failure.
 Clear the initialization flag on send error and allow up to three attempts
 while MD is ready and SCP is available. This path follows HS2. Check on a
 cold boot and airplane-mode restart. Compilation and device checks deferred.
+
+### MD1 request history during the first HS1 handshake
+
+After boot run `bash scripts/fire-hs2-pair.sh > fire-hs2.txt` on an
+authorized adb host. Reading `/proc/fire_md1_requests` requires a root
+shell with SELinux permission. Compare captures from both phones on the
+same build. The last 512 FS, RPC and control events from the first HS1
+attempt freeze on success, failure or abort and survive modem retries
+until the next phone reboot. Times are microseconds from HS1.
+
+RX records port dispatch, TX records the CCIF ring write. A TX byte
+count matching the length does not prove modem consumption. A result of
+-115 means completion was not observed at capture time. Opcode 0000 on
+FS can be a continuation. Compare slot and opcode across directions,
+without assuming the last event caused a timeout. No packet bodies are
+stored. Build and device validation deferred.

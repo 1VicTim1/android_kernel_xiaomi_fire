@@ -6,6 +6,9 @@
 /* fire: built in next to ccci_core, which owns ccci_debug_enable */
 #define ccci_debug_enable ccci_debug_enable_ccif
 #include <linux/list.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
+#include <linux/unaligned.h>
 #include <linux/device.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -493,6 +496,156 @@ struct ccif_boot_packet {
 static DEFINE_SPINLOCK(ccif_boot_lock);
 static struct ccif_boot_packet ccif_boot_tail[4][2];
 
+/* Capture transport metadata before ownership passes to the receiving port.
+ * One ring spans all three paths so a quiet RPC channel remains visible
+ * during an FS burst. Do not retain filenames, arguments or response data.
+ */
+#define FIRE_TRACE_NR 512
+struct fire_request {
+	u64 us;
+	u32 id, len;
+	int result;
+	u16 seq, op;
+	s16 slot, mask;
+	u8 path, queue;
+};
+
+static const char * const fire_paths[] = {
+	"fs-rx", "fs-tx", "rpc-rx", "rpc-tx", "ctl-rx", "ctl-tx"
+};
+static struct fire_trace {
+	u64 start_us;
+	u32 count;
+	const char *outcome;
+	struct fire_request req[FIRE_TRACE_NR];
+} fire_trace;
+static bool fire_recording;
+
+void ccif_hs2_begin(void)
+{
+	guard(spinlock_irqsave)(&ccif_boot_lock);
+	if (fire_trace.outcome || fire_trace.start_us)
+		return;
+	fire_trace.start_us = ktime_to_us(ktime_get());
+	WRITE_ONCE(fire_recording, true);
+}
+
+void ccif_hs2_end(const char *outcome)
+{
+	guard(spinlock_irqsave)(&ccif_boot_lock);
+	if (!fire_recording)
+		return;
+	WRITE_ONCE(fire_recording, false);
+	fire_trace.outcome = outcome;
+}
+
+static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
+{
+	const struct ccci_header *hdr = (const void *)skb->data;
+	struct fire_request *req;
+	unsigned int path;
+	int mask = -1;
+	u32 id, op = 0;
+	const u8 *p = skb->data + sizeof(*hdr);
+
+	if (!READ_ONCE(fire_recording) || skb_headlen(skb) < sizeof(*hdr))
+		return 0;
+	switch (hdr->channel) {
+	case CCCI_FS_RX:
+		path = 0;
+		break;
+	case CCCI_FS_TX:
+		path = 1;
+		break;
+	case CCCI_RPC_RX:
+		path = 2;
+		break;
+	case CCCI_RPC_TX:
+		path = 3;
+		break;
+	case CCCI_CONTROL_RX:
+		path = 4;
+		break;
+	case CCCI_CONTROL_TX:
+		path = 5;
+		break;
+	default:
+		return 0;
+	}
+
+	if (path >= 4) {
+		op = hdr->data[1] & 0xffff;
+	} else if (skb_headlen(skb) >= sizeof(*hdr) + sizeof(u32)) {
+		u32 word = get_unaligned_le32(p);
+
+		/* FS continuation packets may not start with an opcode. */
+		if ((word >> 16) == 0 || (word >> 16) == 0xffff)
+			op = word & 0xffff;
+		if (path < 2 && (op < 0x1000 || op > 0x10ff))
+			op = 0;
+		if (path == 2 && word == 0x4009 &&
+		    skb_headlen(skb) >= sizeof(*hdr) + 13 &&
+		    get_unaligned_le32(p + 4) == 1 && get_unaligned_le32(p + 8))
+			mask = p[12] & 0x33;
+	}
+
+	guard(spinlock_irqsave)(&ccif_boot_lock);
+	if (!fire_recording)
+		return 0;
+	id = ++fire_trace.count;
+	req = &fire_trace.req[(id - 1) % FIRE_TRACE_NR];
+	*req = (struct fire_request) {
+		.us = ktime_to_us(ktime_get()) - fire_trace.start_us,
+		.id = id, .len = skb->len, .result = -EINPROGRESS,
+		.seq = hdr->seq_num, .op = op, .mask = mask,
+		.slot = path < 4 && hdr->reserved < 256 ? (int)hdr->reserved : -1,
+		.path = path, .queue = queue,
+	};
+	return id;
+}
+
+static void fire_request_end(u32 id, u16 seq, int result)
+{
+	struct fire_request *req;
+
+	if (!id)
+		return;
+	guard(spinlock_irqsave)(&ccif_boot_lock);
+	req = &fire_trace.req[(id - 1) % FIRE_TRACE_NR];
+	if (fire_recording && req->id == id) {
+		req->seq = seq;
+		req->result = result;
+	}
+}
+
+static int fire_requests_show(struct seq_file *m, void *unused)
+{
+	struct fire_trace *snapshot;
+	u32 i, first;
+
+	snapshot = kvzalloc(sizeof(*snapshot), GFP_KERNEL);
+	if (!snapshot)
+		return -ENOMEM;
+	scoped_guard(spinlock_irqsave, &ccif_boot_lock)
+		memcpy(snapshot, &fire_trace, sizeof(*snapshot));
+
+	first = snapshot->count - min_t(u32, snapshot->count, FIRE_TRACE_NR);
+	seq_printf(m, "first HS1 start_us=%llu outcome=%s total=%u overwritten=%u\n",
+		   snapshot->start_us, snapshot->outcome ?:
+		   (snapshot->start_us ? "waiting" : "no HS1"), snapshot->count, first);
+	seq_puts(m, "id +us path q seq slot op_hex mask_hex bytes rc\n");
+	for (i = first; i < snapshot->count; i++) {
+		const struct fire_request *req = &snapshot->req[i % FIRE_TRACE_NR];
+
+		seq_printf(m, "%u %llu %s %u %u %d %04x %02x %u %d\n",
+			   req->id, req->us, fire_paths[req->path], req->queue,
+			   req->seq, req->slot, req->op, (u8)req->mask,
+			   req->len, req->result);
+	}
+	kvfree(snapshot);
+	return 0;
+}
+
 static void ccif_note_boot_packet(const struct ccci_header *hdr, u32 len, int result)
 {
 	struct ccif_boot_packet *tail;
@@ -567,6 +720,7 @@ static int ccif_rx_collect(struct md_ccif_queue *queue, int budget,
 	int qno = queue->index;
 	struct ccci_header *ccci_h = NULL;
 	struct ccci_header ccci_hdr;
+	u32 request_id;
 	struct sk_buff *skb;
 	unsigned char from_pool;
 	struct md_ccif_ctrl *ccif_ctrl = ccci_ccif_ctrl;
@@ -649,7 +803,9 @@ static int ccif_rx_collect(struct md_ccif_queue *queue, int budget,
 
 		ccci_hdr = *ccci_h;
 
+		request_id = fire_request_begin(skb, qno);
 		ret = ccci_port_recv_skb(queue->hif_id, skb, NORMAL_DATA);
+		fire_request_end(request_id, ccci_hdr.seq_num, ret);
 		ccif_note_boot_packet(&ccci_hdr, pkg_size, ret);
 
 		if (ret >= 0 || ret == -CCCI_ERR_DROP_PACKET) {
@@ -1123,6 +1279,7 @@ static int md_ccif_op_send_skb(unsigned char hif_id, int qno,
 	struct ccci_header *ccci_h = NULL;
 	struct ccci_per_md *per_md_data = ccci_get_per_md_data();
 	int md_state, ret;
+	u32 request_id;
 
 	if (qno == 0xFF)
 		return -CCCI_ERR_INVALID_QUEUE_INDEX;
@@ -1141,6 +1298,7 @@ static int md_ccif_op_send_skb(unsigned char hif_id, int qno,
 		}
 	}
 	queue = &ccif_ctrl->txq[qno];
+	request_id = fire_request_begin(skb, qno);
  retry:
 	/* we use irqsave as network require a lock in softirq,
 	 * cause a potential deadlock
@@ -1156,6 +1314,7 @@ static int md_ccif_op_send_skb(unsigned char hif_id, int qno,
 
 		/* copy skb to ringbuf */
 		ret = ccci_ringbuf_write(queue->ringbuf, skb->data, skb->len);
+		fire_request_end(request_id, ccci_h->seq_num, ret);
 		ccif_note_boot_packet(ccci_h, skb->len, ret);
 		if (ret != skb->len)
 			CCCI_ERROR_LOG(0, TAG,
@@ -1181,11 +1340,13 @@ static int md_ccif_op_send_skb(unsigned char hif_id, int qno,
 				CCCI_REPEAT_LOG(0, TAG,
 					"tx retry break for EE for Q%d, ch %d\n",
 					queue->index, ccci_h->channel);
+				fire_request_end(request_id, ccci_h->seq_num, -ETXTBSY);
 				return -ETXTBSY;
 			} else if (md_state == GATED) {
 				CCCI_REPEAT_LOG(0, TAG,
 					"tx retry break for Gated for Q%d, ch %d\n",
 					queue->index, ccci_h->channel);
+				fire_request_end(request_id, ccci_h->seq_num, -ETXTBSY);
 				return -ETXTBSY;
 			}
 			CCCI_REPEAT_LOG(0, TAG,
@@ -1193,11 +1354,9 @@ static int md_ccif_op_send_skb(unsigned char hif_id, int qno,
 				queue->index, ccci_h->channel);
 				goto retry;
 		} else {
-			if (per_md_data->data_usb_bypass)
-				return -ENOMEM;
-			else
-				return -EBUSY;
-			CCCI_DEBUG_LOG(0, TAG, "tx fail on q%d\n", qno);
+			ret = per_md_data->data_usb_bypass ? -ENOMEM : -EBUSY;
+			fire_request_end(request_id, ccci_h->seq_num, ret);
+			return ret;
 		}
 	}
 	return 0;
@@ -2066,11 +2225,14 @@ static int __init ccci_hif_ccif_init(void)
 			ret);
 		return ret;
 	}
+	if (!proc_create_single("fire_md1_requests", 0400, NULL, fire_requests_show))
+		pr_warn("ccci: cannot create MD1 request trace\n");
 	return 0;
 }
 
 static void __exit ccci_hif_ccif_exit(void)
 {
+	remove_proc_entry("fire_md1_requests", NULL);
 }
 
 module_init(ccci_hif_ccif_init);

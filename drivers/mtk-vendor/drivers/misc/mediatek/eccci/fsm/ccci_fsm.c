@@ -1577,6 +1577,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 						struct ccci_fsm_event, entry);
 			if (event->event_id == CCCI_EVENT_HS1) {
 				hs1_got = 1;
+				ccif_hs2_begin();
 				fsm_broadcast_state(ctl, BOOT_WAITING_FOR_HS2);
 
 				if (event->length == sizeof(struct ccci_header))
@@ -1641,6 +1642,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		goto abort_start;
 	/* 4. check result, finish command */
 fail:
+	ccif_hs2_end(failure);
 	md1_log_boot_voltage(failure, true);
 	if (hs1_got)
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS2_TIMEOUT);
@@ -1648,6 +1650,7 @@ fail:
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS1_TIMEOUT);
 	goto cleanup_failed;
 abort_start:
+	ccif_hs2_end("aborted");
 	md1_log_boot_voltage("aborted", true);
 cleanup_failed:
 	ccci_md_post_start(false);
@@ -1657,6 +1660,7 @@ cleanup_failed:
 success:
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_READY;
+	ccif_hs2_end("HS2 READY");
 	md1_log_boot_voltage("HS2 READY", true);
 	ccci_md_post_start(true);
 	fsm_finish_command(ctl, cmd, 1);
