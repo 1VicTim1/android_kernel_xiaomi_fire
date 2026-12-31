@@ -1862,64 +1862,51 @@ void md1_pmic_vmodem_restore(void)
 
 int md_cd_vcore_config(unsigned int hold_req)
 {
-	static int is_hold;
-	int volt_cnt, volt;
-	int ret = 0;
-	struct ccci_modem *md;
+	struct ccci_modem *md = ccci_get_modem();
+	struct regulator *reg;
+	int count, volt, ret;
 
-	md = ccci_get_modem();;
 	if (!md)
-		return -1;
+		return -ENODEV;
 	if (md_cd_plat_val_ptr.md_gen >= 6295)
 		return 0;
-	/* mt6739 used vcore old fun to set value */
-	if (ap_plat_info == 6739) {
-		ret = md_cd_vcore_config_old(hold_req);
-		return ret;
-	}
+	if (ap_plat_info == 6739)
+		return md_cd_vcore_config_old(hold_req);
 
-	CCCI_BOOTUP_LOG(0, TAG,
-		"[POWER ON]%s: is_hold=%d, hold_req=%d\n", __func__, is_hold, hold_req);
-	if (hold_req && is_hold == 0) {
-		vcore_reg_ref = devm_regulator_get(&md->plat_dev->dev, "dvfsrc-vcore");
-		if (IS_ERR(vcore_reg_ref)) {
-			pr_notice("%s: get regulator fail(%ld)\n",
-				__func__, PTR_ERR(vcore_reg_ref));
-			return PTR_ERR(vcore_reg_ref);
-		}
-		volt_cnt = regulator_count_voltages(vcore_reg_ref);
-		if (volt_cnt <= 0) {
-			CCCI_NORMAL_LOG(0, TAG, "%s: regulator_count_voltages fail(%d)\n",
-				__func__, volt_cnt);
-			return -EINVAL;
-		}
-		volt = regulator_list_voltage(vcore_reg_ref, volt_cnt - 1);
-
-		CCCI_NORMAL_LOG(0, TAG,
-			"[POWER ON]%s: set vcore voltage(%d)\n", __func__, volt);
-		CCCI_BOOTUP_LOG(0, TAG,
-			"[POWER ON]%s: set vcore voltage(%d)\n", __func__, volt);
-		regulator_set_voltage(vcore_reg_ref, volt, INT_MAX);
-		ret = regulator_get_voltage(vcore_reg_ref);
-		if (ret < 0)
-			CCCI_BOOTUP_LOG(0, TAG, "[POWER ON]%s: get voltage fail, ret:%d\n",
-					__func__, ret);
-		CCCI_BOOTUP_LOG(0, TAG,
-			"[POWER ON]%s: get vcore voltage(%d)\n", __func__, ret);
-
-		is_hold = 1;
-	} else if (hold_req == 0 && is_hold) {
-		if (!IS_ERR(vcore_reg_ref)) {
+	/* The FSM serializes start and teardown. Only publish a valid vote. */
+	if (!hold_req) {
+		if (vcore_reg_ref) {
 			regulator_put(vcore_reg_ref);
 			vcore_reg_ref = NULL;
 		}
-		is_hold = 0;
-	} else
-		CCCI_ERROR_LOG(0, TAG,
-			"[POWER ON]%s: invalid hold_req: is_hold=%d, hold_req=%d\n",
-			__func__, is_hold, hold_req);
+		return 0;
+	}
+	if (vcore_reg_ref)
+		return 0;
 
+	reg = regulator_get(&md->plat_dev->dev, "dvfsrc-vcore");
+	if (IS_ERR(reg))
+		return PTR_ERR(reg);
+	count = regulator_count_voltages(reg);
+	if (count <= 0) {
+		ret = count ?: -EINVAL;
+		goto put;
+	}
+	volt = regulator_list_voltage(reg, count - 1);
+	if (volt <= 0) {
+		ret = volt ?: -EINVAL;
+		goto put;
+	}
+	ret = regulator_set_voltage(reg, volt, INT_MAX);
+	if (ret)
+		goto put;
+	vcore_reg_ref = reg;
+	CCCI_NORMAL_LOG(0, TAG, "MD1 boot VCORE request=%d readback=%d uV\n",
+			volt, regulator_get_voltage(reg));
 	return 0;
+put:
+	regulator_put(reg);
+	return ret;
 }
 
 static int md_cd_power_on(struct ccci_modem *md)

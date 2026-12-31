@@ -1499,8 +1499,10 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	struct arm_smccc_res res;
 
 	/* 1. state sanity check */
-	if (ctl->curr_state == CCCI_FSM_READY)
-		goto success;
+	if (ctl->curr_state == CCCI_FSM_READY) {
+		fsm_finish_command(ctl, cmd, 1);
+		return;
+	}
 	if (ctl->curr_state != CCCI_FSM_GATED) {
 		fsm_finish_command(ctl, cmd, -1);
 		fsm_routine_zombie(ctl);
@@ -1545,7 +1547,9 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	}
 	spin_unlock_irqrestore(&ctl->event_lock, flags);
 	/* 3. action and poll event queue */
-	ccci_md_pre_start();
+	ret = ccci_md_pre_start();
+	if (ret)
+		CCCI_ERROR_LOG(0, FSM, "MD1 boot VCORE request failed: %d\n", ret);
 	fsm_broadcast_state(ctl, BOOT_WAITING_FOR_HS1);
 	/* clear md emi mpu violation */
 #if IS_ENABLED(CONFIG_MTK_EMI)
@@ -1622,51 +1626,32 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 			count++;
 		msleep(EVENT_POLL_INTEVAL);
 	}
-	if (needforcestop) {
-		fsm_finish_command(ctl, cmd, -1);
-		arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
-			0, 0, 0, 0, 0, 0, &res);
-		CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
-			__func__, res.a0);
-		return;
-	}
+	if (needforcestop)
+		goto fail_ee;
 	/* 4. check result, finish command */
 fail:
 	if (hs1_got)
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS2_TIMEOUT);
 	else
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS1_TIMEOUT);
-	fsm_finish_command(ctl, cmd, -1);
-	__pm_relax(ctl->wakelock);
-	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
-		0, 0, 0, 0, 0, 0, &res);
-	CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
-		__func__, res.a0);
-	return;
-
 fail_ee:
-	/* exit imediately,
-	 * let md_init have chance to start MD logger service
-	 */
+	ccci_md_post_start(false);
 	fsm_finish_command(ctl, cmd, -1);
-	__pm_relax(ctl->wakelock);
-	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
-		0, 0, 0, 0, 0, 0, &res);
-	CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
-		__func__, res.a0);
-	return;
+	goto release;
 
 success:
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_READY;
-	ccci_md_post_start();
+	ccci_md_post_start(true);
 	fsm_finish_command(ctl, cmd, 1);
+release:
 	__pm_relax(ctl->wakelock);
 	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_CONTROL, CCIF_CLK_RELEASE,
 		0, 0, 0, 0, 0, 0, &res);
 	CCCI_NORMAL_LOG(MD_SYS1, FSM, "%s [CCIF_CLK_RELEASE] res = 0x%lX\n",
 		__func__, res.a0);
-	__pm_wakeup_event(ctl->wakelock, jiffies_to_msecs(10 * HZ));
+	if (ctl->curr_state == CCCI_FSM_READY)
+		__pm_wakeup_event(ctl->wakelock, jiffies_to_msecs(10 * HZ));
 }
 
 static void fsm_routine_stop(struct ccci_fsm_ctl *ctl,

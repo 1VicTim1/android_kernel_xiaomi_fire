@@ -577,3 +577,14 @@ Run python3 scripts/fire-test-input.py and python3 scripts/fire-test-battery.py.
 Both host tests and arm64 charger, gauge and battery object builds passed.
 Check cold plug, CDP/DCP to laptop replug, OTG and unplug on hardware.
 Compare usb/uevent with a data-capable USB meter and fire-charger logs.
+
+### MD1 VCORE vote lifetime
+The boot vote now uses regulator_get/put consistently and checks the voltage
+request. Failure, early exception and forced stop release the vote and wake
+hold. Only successful HS2 may run the existing VMODEM restore. Duplicate
+starts on READY no longer release CCIF twice. No voltage or timeout changes.
+Arm64 ROM-config builds passed for ccci_fsm, modem_sys1, md_sys1_platform,
+ccci_hif_ccif and mtk-dvfsrc-stub. Run python3 scripts/fire-test-md-vcore.py
+for mocked regulator failures and repeated starts. Verify airplane mode
+cycles, registration and suspend after a failed start on hardware. This
+addresses cleanup and retry correctness, not a proven first-HS2 cause.
