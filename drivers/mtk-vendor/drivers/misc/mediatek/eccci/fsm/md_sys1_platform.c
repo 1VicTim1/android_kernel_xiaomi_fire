@@ -1765,13 +1765,13 @@ void md1_pll_init(struct ccci_modem *md)
 		return;
 	}
 	md_pll = md_info->md_pll_base;
+	if (!md_pll || !md_pll->md_top_Pll || !md_pll->md_top_clkSW) {
+		CCCI_ERROR_LOG(0, TAG, "pll init: missing mapping\n");
+		return;
+	}
 	map_addr = ioremap(0x1000C000, 0x1000);
 	if (map_addr == NULL) {
 		CCCI_ERROR_LOG(0, TAG, "<%s> 0x1000C000 ioremap fail\n", __func__);
-		return;
-	}
-	if (!md_pll->md_top_Pll || !md_pll->md_top_clkSW) {
-		CCCI_ERROR_LOG(0, TAG, "pll init: missing mapping\n");
 		return;
 	}
 	reg_val = ccci_read32(md_pll->md_top_Pll, 0x0);
@@ -2091,7 +2091,6 @@ put:
 static int md_cd_power_on(struct ccci_modem *md)
 {
 	int ret = 0;
-	void __iomem *md_rgu_base;
 	struct arm_smccc_res res;
 
 #if IS_ENABLED(CONFIG_TRACEPOINTS) && IS_ENABLED(CONFIG_STACKTRACE)
@@ -2191,8 +2190,7 @@ static int md_cd_power_on(struct ccci_modem *md)
 		/* step 5: pll init */
 		md1_pll_init(md);
 		/* step 8: disable MD WDT */
-		md_rgu_base = ioremap(0x200f0100, 0x300);
-		ccci_write32(md_rgu_base, 0, 0x55000030); //0x200f0000 + 0x100
+		ccci_write32(md->hw_info->md_rgu_base, 0, 0x55000030);
 	} else
 		md_pll_setting(md);
 
@@ -2377,6 +2375,15 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:md_gen fail\n",
 			__func__);
 		return -1;
+	}
+
+	/* Gen93 writes WDT_MODE on every MD restart. Map it once, before
+	 * powering the modem, just like the MT6768 4.19 driver.
+	 */
+	if (md_cd_plat_val_ptr.md_gen < 6295) {
+		hw_info->md_rgu_base = devm_ioremap(&dev_ptr->dev, 0x200f0100, 0x300);
+		if (!hw_info->md_rgu_base)
+			return dev_err_probe(&dev_ptr->dev, -ENOMEM, "cannot map MD watchdog\n");
 	}
 
 	/* "mediatek,md-sub-version" = 0 or can't find this properity

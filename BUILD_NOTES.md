@@ -1011,3 +1011,26 @@ device test. After cold boot run bash scripts/fire-hs2-pair.sh from a
 host with adb and compare ccif_boot, md1_boot, spm_boot, READY, baseband,
 SIM registration and LTE data. The optional detailed request trace still
 requires a permitted root shell. No SELinux changes.
+
+### MT6768 reference recheck (Inferno f267ca0f7 and Fire 6.6 modules)
+
+Inferno sets SRCCLKENA after powering the domain. Fire 6.6 ccci_md_all.ko
+writes 0x21 at offset 0xf0c before clock enable (0x2c754..0x2c798,
+0x2cdf0..0x2ce00). Keep the 6.6 order. The 6.12 ECCCI object uses the
+legacy clock path via local Kbuild flags. The PLL divisors match Inferno.
+Reuse a managed watchdog mapping across starts, preserving the 4.19
+WDT key 0x55000030. Check the PLL pointer before mapping the filter.
+Test cold boot, repeated airplane-mode cycles and modem restart.
+
+6.6 ccci_auxadc.ko reads raw and processed samples separately. 6.12
+uses one calibrated code for RPC and its mV conversion for BOOT_INFO.
+Both use the 100 mV threshold (6.6 ccci_md_all.ko 0x160f4). DT overlay
+selects ADC 2 and FDD pins 37, 36, 20, 24. Compare actual samples on
+AA1 and BA1 before changing board detection. The paired archive has
+two stock image hashes but lacks the active port MD1 image hash.
+
+ARM64 ECCCI build and partial link plus five modem/SPM tests passed.
+Three charger tests also passed. SYV690 CB1/CB2 routing, FORCE_DPDM
+and the 2 s retry match Inferno. 6.12 bounds the status wait, returns
+the lines to USB and does not request HVDCP. Check wall power with
+the fca3c8bdb changes on device. No confirmation of HS2 or DCP yet.
