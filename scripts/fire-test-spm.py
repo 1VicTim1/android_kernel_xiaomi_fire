@@ -15,6 +15,9 @@ def section(first, last):
 code = r"""
 #include <assert.h>
 #include <errno.h>
+#include <stdio.h>
+#define scnprintf snprintf
+static char fire_spm_status[256];
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -77,6 +80,13 @@ static void check(unsigned type,unsigned rate,unsigned count,int idx,bool want_d
     assert(calls==(idx<0?0:6));
     if (idx>=0) assert(selected==(unsigned)idx);
     assert(devfreq==want_devfreq);
+    if (!start) assert(!strcmp(fire_spm_status,"disabled"));
+    else if (idx<0) assert(!strncmp(fire_spm_status,"skipped ",8));
+    else {
+        const char *rc[]={"step_rc=0/0/0 spm=0 init=0 start=0","step_rc=1/0/0",
+                          "step_rc=0/1/0","step_rc=0/0/1","spm=1","init=1","start=1"};
+        assert(strstr(fire_spm_status,rc[fail_at]));
+    }
 }
 int main(void) {
     check(5,3200,3,0,false);

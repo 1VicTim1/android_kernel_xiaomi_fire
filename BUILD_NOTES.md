@@ -588,3 +588,11 @@ ccci_hif_ccif and mtk-dvfsrc-stub. Run python3 scripts/fire-test-md-vcore.py
 for mocked regulator failures and repeated starts. Verify airplane mode
 cycles, registration and suspend after a failed start on hardware. This
 addresses cleanup and retry correctness, not a proven first-HS2 cause.
+
+### Retain DVFSRC probe results for paired boots
+Read /sys/bus/platform/devices/*/spm_boot. The selected firmware index,
+live DRAM inputs and hexadecimal SMC return codes survive log rotation
+until reboot. A disabled/skipped probe is labelled explicitly. A step
+return code is meaningful only if sent=1. No SMC arguments changed.
+The arm64 object and scripts/fire-test-spm.py passed, including injected
+failures at all six firmware calls.

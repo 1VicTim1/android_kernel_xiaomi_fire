@@ -646,12 +646,30 @@ static int fire_dram_init(struct device *parent, void __iomem *base)
 }
 #endif
 
+/* One MT6768 DVFSRC. Publish the initial decision even after log rollover. */
+static char fire_spm_status[256];
+
+static ssize_t spm_boot_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	return sysfs_emit(buf, "%s\n", fire_spm_status);
+}
+static DEVICE_ATTR_RO(spm_boot);
+
+static struct attribute *fire_spm_attrs[] = {
+	&dev_attr_spm_boot.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(fire_spm);
+
 static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct arm_smccc_res res;
 	struct device_node *np;
 	void __iomem *base;
+	unsigned long step_rc[MT6768_DFS_STEPS] = {};
+	unsigned long spm_rc, init_rc;
 	int idx = spmfw_idx;
 	u32 type = 0, steps[MT6768_DFS_STEPS] = {};
 	unsigned int i;
@@ -662,6 +680,7 @@ static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 		base = NULL;
 	mtk_dvfsrc_stub_dump(dev, base, "before");
 	if (!start) {
+		scnprintf(fire_spm_status, sizeof(fire_spm_status), "disabled");
 		dev_info(dev, "using bootloader DVFSRC configuration\n");
 		return 0;
 	}
@@ -690,6 +709,9 @@ static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 		 type, steps[0], steps[1], steps[2], idx,
 		 spmfw_idx == MT6768_SPM_AUTO ? "auto" : "override");
 	if (idx < 0 || idx > 3 || (!have_steps && spmfw_idx == MT6768_SPM_AUTO)) {
+		scnprintf(fire_spm_status, sizeof(fire_spm_status),
+			  "skipped type=%u steps=%u/%u/%u idx=%d",
+			  type, steps[0], steps[1], steps[2], idx);
 		dev_warn(dev, "unrecognized DRAM configuration, retaining bootloader settings\n");
 		return 0;
 	}
@@ -699,6 +721,7 @@ static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 		for (i = 0; i < ARRAY_SIZE(steps); i++) {
 			arm_smccc_smc(MTK_SIP_VCOREFS_CONTROL, VCOREFS_SMC_CMD_DRAM_FREQ,
 				      i, steps[i], 0, 0, 0, 0, &res);
+			step_rc[i] = res.a0;
 			dev_info(dev, "dram step %u: %u (%lx)\n", i, steps[i], res.a0);
 			if (res.a0)
 				fw_ok = false;
@@ -706,6 +729,7 @@ static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 	}
 
 	arm_smccc_smc(MTK_SIP_SPM_DVFSRC_INIT, 0, idx, 0, 0, 0, 0, 0, &res);
+	spm_rc = res.a0;
 	dev_info(dev, "spmfw init %d: %lx\n", idx, res.a0);
 	if (res.a0)
 		fw_ok = false;
@@ -713,10 +737,15 @@ static int mtk_dvfsrc_stub_probe(struct platform_device *pdev)
 		      0, 0, 0, 0, &res);
 	if (res.a0)
 		fw_ok = false;
+	init_rc = res.a0;
 	dev_info(dev, "init: %lx\n", res.a0);
 	arm_smccc_smc(MTK_SIP_VCOREFS_CONTROL, VCOREFS_SMC_CMD_START, 0, 0,
 		      0, 0, 0, 0, &res);
 	dev_info(dev, "start: %lx\n", res.a0);
+	scnprintf(fire_spm_status, sizeof(fire_spm_status),
+		  "type=%u steps=%u/%u/%u idx=%d auto=%d sent=%d step_rc=%lx/%lx/%lx spm=%lx init=%lx start=%lx",
+		  type, steps[0], steps[1], steps[2], idx, spmfw_idx == MT6768_SPM_AUTO,
+		  have_steps, step_rc[0], step_rc[1], step_rc[2], spm_rc, init_rc, res.a0);
 
 	/*
 	 * Nothing votes for DRAM bandwidth here (the stock display and
@@ -749,6 +778,7 @@ static struct platform_driver mtk_dvfsrc_stub_driver = {
 	.probe = mtk_dvfsrc_stub_probe,
 	.driver = {
 		.name = "mtk-dvfsrc-stub",
+		.dev_groups = fire_spm_groups,
 		.of_match_table = mtk_dvfsrc_stub_of_match,
 		.suppress_bind_attrs = true,
 	},
