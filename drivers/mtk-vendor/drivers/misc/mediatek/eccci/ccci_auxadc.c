@@ -21,8 +21,8 @@
 
 static struct device *md_adc_pdev;
 static int adc_num;
-static int adc_val;
-static int adc_mV;
+static int adc_val = -1;
+static int adc_mV = -1;
 
 #ifdef CCCI_KMODULE_ENABLE
 /*
@@ -38,45 +38,29 @@ unsigned int ccci_debug_enable = CCCI_LOG_LEVEL;
 
 static int ccci_get_adc_info(struct device *dev)
 {
-	int ret, val, mV;
 	struct iio_channel *md_channel;
+	int ret, val, num;
 
-	adc_val = -1;
-	adc_mV = -1;
 	md_channel = iio_channel_get(dev, "md-channel");
-
-	ret = IS_ERR(md_channel);
-	if (ret) {
-		if (PTR_ERR(md_channel) == -EPROBE_DEFER) {
-			CCCI_ERROR_LOG(-1, TAG, "%s EPROBE_DEFER\r\n",
-					__func__);
-			return -EPROBE_DEFER;
-		}
-		CCCI_ERROR_LOG(-1, TAG, "fail to get iio channel (%d)", ret);
-		goto Fail;
-	}
-	adc_num = md_channel->channel->channel;
+	if (IS_ERR(md_channel))
+		return dev_err_probe(dev, PTR_ERR(md_channel), "no MD ADC channel\n");
 
 	/*
-	 * fire: the mainline mt6577 auxadc only reports processed mV, so
-	 * read that and derive the 12-bit raw code (1500 mV full range).
+	 * RPC needs the calibrated 12-bit code. Derive BOOT_INFO millivolts
+	 * from the same sample instead of reconstructing a code from mV.
 	 */
-	ret = iio_read_channel_processed(md_channel, &mV);
+	num = md_channel->channel->channel;
+	ret = iio_read_channel_raw(md_channel, &val);
 	iio_channel_release(md_channel);
-	if (ret < 0) {
-		pr_info("fire-auxadc: md channel read failed: %d\n", ret);
-		goto Fail;
-	}
-	val = mV * 4096 / 1500;
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "MD ADC sample failed\n");
+	adc_num = num;
 	adc_val = val;
-	adc_mV = mV;
+	adc_mV = val * 1500 / 4096;
 
 	pr_info("fire-auxadc: md_ch = %d, raw_val = %d[%dmV]\n",
-		adc_num, val, mV);
-	return ret;
-
-Fail:
-	return -1;
+		adc_num, adc_val, adc_mV);
+	return 0;
 }
 
 int ccci_get_adc_num(void)

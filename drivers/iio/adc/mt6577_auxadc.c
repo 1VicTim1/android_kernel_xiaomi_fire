@@ -10,6 +10,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/mod_devicetable.h>
+#include <linux/nvmem-consumer.h>
 #include <linux/platform_device.h>
 #include <linux/property.h>
 #include <linux/iopoll.h>
@@ -44,6 +45,8 @@ struct mt6577_auxadc_device {
 	struct clk *adc_clk;
 	struct mutex lock;
 	const struct mtk_auxadc_compatible *dev_comp;
+	int gain_error;
+	int offset_error;
 };
 
 static const struct mtk_auxadc_compatible mt8186_compat = {
@@ -65,7 +68,8 @@ static const struct mtk_auxadc_compatible mt6765_compat = {
 		.type = IIO_VOLTAGE,				    \
 		.indexed = 1,					    \
 		.channel = (idx),				    \
-		.info_mask_separate = BIT(IIO_CHAN_INFO_PROCESSED), \
+		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |	    \
+				      BIT(IIO_CHAN_INFO_PROCESSED), \
 }
 
 static const struct iio_chan_spec mt6577_auxadc_iio_channels[] = {
@@ -91,9 +95,46 @@ static const struct iio_chan_spec mt6577_auxadc_iio_channels[] = {
 #define VOLTAGE_FULL_RANGE  1500	/* VA voltage */
 #define AUXADC_PRECISE      4096	/* 12 bits */
 
-static int mt_auxadc_get_cali_data(int rawdata, bool enable_cali)
+/* MT6768 stores signed gain and offset errors as biased 10-bit fields. */
+static int mt6577_auxadc_calibrate(const struct mt6577_auxadc_device *adc, int raw)
 {
-	return rawdata;
+	int code = AUXADC_PRECISE * (raw - adc->offset_error) /
+		   (AUXADC_PRECISE + adc->gain_error);
+
+	return clamp(code, 0, MT6577_AUXADC_DAT_MASK);
+}
+
+static int mt6577_auxadc_load_trim(struct device *dev, struct mt6577_auxadc_device *adc)
+{
+	struct nvmem_device *efuse;
+	u32 offset, en, ge, oe, word;
+	__le32 data;
+	int ret;
+
+	if (!adc->dev_comp->sample_data_cali ||
+	    !device_property_present(dev, "mediatek,cali-efuse-reg-offset"))
+		return 0;
+	if (device_property_read_u32(dev, "mediatek,cali-efuse-reg-offset", &offset) ||
+	    device_property_read_u32(dev, "mediatek,cali-en-bit", &en) ||
+	    device_property_read_u32(dev, "mediatek,cali-ge-bit", &ge) ||
+	    device_property_read_u32(dev, "mediatek,cali-oe-bit", &oe) ||
+	    en > 31 || ge > 22 || oe > 22)
+		return -EINVAL;
+
+	efuse = nvmem_device_get(dev, "mtk_efuse");
+	if (IS_ERR(efuse))
+		return PTR_ERR(efuse);
+	ret = nvmem_device_read(efuse, offset, sizeof(data), &data);
+	nvmem_device_put(efuse);
+	if (ret != sizeof(data))
+		return ret < 0 ? ret : -EIO;
+
+	word = le32_to_cpu(data);
+	if (word & BIT(en)) {
+		adc->gain_error = (int)((word >> ge) & 0x3ff) - 512;
+		adc->offset_error = (int)((word >> oe) & 0x3ff) - 512;
+	}
+	return 0;
 }
 
 static inline void mt6577_auxadc_mod_reg(void __iomem *reg,
@@ -200,6 +241,7 @@ static int mt6577_auxadc_read_raw(struct iio_dev *indio_dev,
 	struct mt6577_auxadc_device *adc_dev = iio_priv(indio_dev);
 
 	switch (info) {
+	case IIO_CHAN_INFO_RAW:
 	case IIO_CHAN_INFO_PROCESSED:
 		*val = mt6577_auxadc_read(indio_dev, chan);
 		if (*val < 0) {
@@ -209,7 +251,9 @@ static int mt6577_auxadc_read_raw(struct iio_dev *indio_dev,
 			return *val;
 		}
 		if (adc_dev->dev_comp->sample_data_cali)
-			*val = mt_auxadc_get_cali_data(*val, true);
+			*val = mt6577_auxadc_calibrate(adc_dev, *val);
+		if (info == IIO_CHAN_INFO_RAW)
+			return IIO_VAL_INT;
 
 		/* Convert adc raw data to voltage: 0 - 1500 mV */
 		*val = *val * VOLTAGE_FULL_RANGE / AUXADC_PRECISE;
@@ -297,6 +341,11 @@ static int mt6577_auxadc_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, -EINVAL, "null clock rate\n");
 
 	adc_dev->dev_comp = device_get_match_data(&pdev->dev);
+	ret = mt6577_auxadc_load_trim(&pdev->dev, adc_dev);
+	if (ret == -EPROBE_DEFER)
+		return ret;
+	if (ret)
+		dev_warn(&pdev->dev, "AUXADC trim unavailable (%d), using nominal scale\n", ret);
 
 	mutex_init(&adc_dev->lock);
 

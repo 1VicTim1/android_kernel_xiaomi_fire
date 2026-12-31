@@ -612,3 +612,18 @@ registration. A matching 500 mV sample with READY would weaken the
 voltage-only hypothesis. Check CCIF control and FS/RPC logs independently.
 The arm64 ECCCI built-in archive and partial link passed. Script syntax
 and mocked adb collection passed. Hardware validation is pending.
+
+### MT6768 modem AUXADC
+MoonL1ght 17.0 vendor modules (61aa403) use calibrated ADC codes for
+MD RPC. Fire DT selects mt6765-auxadc, channel 2, NVMEM offset 0x1a8,
+enable bit 20, gain and offset at bits 10 and 0. Restore the 6.6 trim
+formula with per-device state and saturation to the 12-bit range. Derive
+BOOT_INFO millivolts from the same sample. Missing/disabled trim retains
+nominal gain. A deferred supplier defers probe. Other processed AUXADC
+users, including board NTCs, see the calibration. The die controller
+continues using its original locked sample and separate calibration.
+Run python3 scripts/fire-test-md-adc.py. Host arithmetic and failure tests,
+arm64 ADC/board thermal/ECCCI builds and partial link passed. On hardware
+compare fire-auxadc, board temperatures, MD1 HS2 and LTE on both units.
+The earlier 658 mV sample was already above the 100 mV phone threshold.
+This corrects precision and calibration without assuming a specific RF ID.
