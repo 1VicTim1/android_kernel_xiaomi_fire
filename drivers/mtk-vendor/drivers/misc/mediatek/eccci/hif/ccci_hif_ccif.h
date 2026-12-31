@@ -66,7 +66,6 @@ struct md_ccif_queue {
 	//unsigned char resume_cnt; //used by flow control
 	unsigned char debug_id;
 	//unsigned char wakeup; //used by flow control
-	atomic_t rx_on_going;
 	int budget;
 	unsigned int ccif_ch;
 	bool notify_pending; /* protected by tx_lock */

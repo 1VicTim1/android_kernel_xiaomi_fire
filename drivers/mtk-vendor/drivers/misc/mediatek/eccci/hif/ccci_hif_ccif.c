@@ -726,14 +726,6 @@ static int ccif_rx_collect(struct md_ccif_queue *queue, int budget,
 	struct md_ccif_ctrl *ccif_ctrl = ccci_ccif_ctrl;
 	struct ccci_per_md *per_md_data = ccci_get_per_md_data();
 
-	if (atomic_read(&queue->rx_on_going)) {
-		CCCI_DEBUG_LOG(0, TAG, "Q%d rx is on-going(%d)1\n",
-			queue->index, atomic_read(&queue->rx_on_going));
-		*result = 0;
-		return -1;
-	}
-	atomic_set(&queue->rx_on_going, 1);
-
 	if (per_md_data == NULL)
 		return -1;
 	if (IS_PASS_SKB(per_md_data, qno))
@@ -863,7 +855,6 @@ static int ccif_rx_collect(struct md_ccif_queue *queue, int budget,
 	}
 
  OUT:
-	atomic_set(&queue->rx_on_going, 0);
 	*result = count;
 	CCCI_DEBUG_LOG(0, TAG, "Q%d rx %d pkg,ret=%d\n",
 		queue->index, count, ret);
@@ -1025,14 +1016,11 @@ static void md_ccif_launch_work(struct md_ccif_ctrl *ccif_ctrl)
 			ccif_ctrl->traffic_info.latest_q_rx_isr_time[i] =
 				local_clock();
 			clear_bit(i + D2H_RINGQ0, &ccif_ctrl->channel_id);
-			if (atomic_read(&ccif_ctrl->rxq[i].rx_on_going)) {
-				CCCI_DEBUG_LOG(0, TAG,
-					"Q%d rx is on-going(%d)2\n",
-					ccif_ctrl->rxq[i].index,
-					atomic_read(
-					&ccif_ctrl->rxq[i].rx_on_going));
-				continue;
-			}
+			/*
+			 * A new IRQ may arrive as the worker finishes a drain.
+			 * Requeue the same work item on its own workqueue so
+			 * it runs again without concurrent ring consumers.
+			 */
 			queue_work(ccif_ctrl->rxq[i].worker,
 				&ccif_ctrl->rxq[i].qwork);
 		}
@@ -1953,7 +1941,6 @@ static inline void md_ccif_queue_struct_init(struct md_ccif_queue *queue,
 
 	spin_lock_init(&queue->rx_lock);
 	spin_lock_init(&queue->tx_lock);
-	atomic_set(&queue->rx_on_going, 0);
 	queue->debug_id = 0;
 	//queue->resume_cnt = 0;
 	queue->budget = RX_BUGDET;

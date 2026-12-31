@@ -956,3 +956,12 @@ channel. Never replay a packet or force-clear BUSY. Switching rings or
 resetting the queue drops the pending flag. SRAM retains its error path.
 Compare "HS2 notified pending TX" and TX read positions with the first
 handshake trace. This possible race has not been confirmed on hardware.
+
+### CCIF receive wakeups
+
+Queue the per-ring work item even if it is running. The workqueue
+serializes that item and coalesces pending requests. This removes the
+separate busy flag which could stay set on early return without per-MD
+data. Compare first HS1 traces and Q0 IRQ counts on the new build.
+A zero Q0 interrupt count cannot be explained by worker scheduling alone.
+Validation pending.
