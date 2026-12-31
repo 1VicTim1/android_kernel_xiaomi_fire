@@ -27,12 +27,14 @@ static struct ccci_clk_node scp_clk_table[] = {
 
 
 static struct ccci_fsm_scp ccci_scp_ctl;
+static atomic_t scp_md_sync_flg;
 
 static void ccci_scp_md_state_sync(enum MD_STATE old_state,
 	enum MD_STATE new_state)
 {
-	//ccci_scp_ctl.old_state = new_state;
-	/* 2. maybe can record the md_state to ccci_scp_ctl.md_state */
+	/* Work can coalesce a stop and restart. Invalidate the old session now. */
+	if (new_state != READY)
+		atomic_set(&scp_md_sync_flg, 0);
 	schedule_work(&ccci_scp_ctl.scp_md_state_sync_work);
 }
 
@@ -49,7 +51,6 @@ static wait_queue_head_t scp_ipi_rx_wq;
 static struct ccci_skb_queue scp_ipi_rx_skb_list;
 static unsigned int init_work_done;
 static unsigned int scp_clk_last_state;
-static atomic_t scp_md_sync_flg;
 static unsigned int ipi_msg_out_len;
 
 static inline void ccci_scp_ipi_msg_add_magic(struct ccci_ipi_msg_out *ipi_msg)
@@ -161,7 +162,9 @@ static int scp_set_clk_cg(unsigned int on)
 				CCCI_ERROR_LOG(MD_SYS1, FSM,
 					"open scp clk fail:%s,ret=%d\n",
 					scp_clk_table[idx].clk_name, ret);
-				return -1;
+				while (idx > 0)
+					clk_disable_unprepare(scp_clk_table[--idx].clk_ref);
+				return ret;
 			}
 		} else
 			clk_disable_unprepare(scp_clk_table[idx].clk_ref);
@@ -198,6 +201,8 @@ static void ccci_scp_md_state_sync_work(struct work_struct *work)
 	switch (ctl->md_state) {
 	case READY:
 		while (count < SCP_BOOT_TIMEOUT/EVENT_POLL_INTEVAL) {
+			if (ccci_fsm_get_md_state() != READY)
+				return;
 			if (atomic_read(&scp_state) == SCP_CCCI_STATE_BOOTING
 				|| atomic_read(&scp_state) == SCP_CCCI_STATE_RBREADY
 				|| atomic_read(&scp_state) == SCP_CCCI_STATE_STOP)
@@ -215,15 +220,24 @@ static void ccci_scp_md_state_sync_work(struct work_struct *work)
 					"fail to set scp clk, ret = %d\n", ret);
 				break;
 			}
-			if (atomic_read(&scp_md_sync_flg) == 0) {
-				ccci_notify_atf_set_scpmem();
+			if (atomic_read(&scp_md_sync_flg))
+				break;
+			ccci_notify_atf_set_scpmem();
+			for (count = 0; count < 3; count++) {
+				if (ccci_fsm_get_md_state() != READY ||
+				    atomic_read(&scp_state) == SCP_CCCI_STATE_INVALID)
+					return;
+				if (atomic_cmpxchg(&scp_md_sync_flg, 0, 1))
+					return;
 				ret = ccci_port_send_msg_to_md(CCCI_SYSTEM_TX,
-					CCISM_SHM_INIT, 0, 1);
-				if (ret < 0)
-					CCCI_ERROR_LOG(0, FSM, "fail to send CCISM_SHM_INIT %d\n",
-						ret);
-				atomic_set(&scp_md_sync_flg,1);
+							       CCISM_SHM_INIT, 0, 1);
+				if (ret >= 0)
+					return;
+				atomic_set(&scp_md_sync_flg, 0);
+				if (count < 2)
+					msleep(EVENT_POLL_INTEVAL);
 			}
+			CCCI_ERROR_LOG(0, FSM, "fail to send CCISM_SHM_INIT %d\n", ret);
 		}
 		break;
 	case INVALID:
@@ -449,6 +463,7 @@ static int apsync_event(struct notifier_block *this,
 		fsm_scp_init0();
 		break;
 	case SCP_EVENT_STOP:
+		atomic_set(&scp_state, SCP_CCCI_STATE_INVALID);
 		atomic_set(&scp_md_sync_flg, 0);
 		break;
 	}

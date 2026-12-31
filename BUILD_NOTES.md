@@ -920,3 +920,11 @@ normal port, HIF and kernel receiver path after the existing dumpers have
 read the original handshake stage. This does not supply a missing HS2.
 Device check pending. On a timeout compare md1_boot, the exception event
 and the state reported to Android. Check a fresh radio start after stop.
+
+### CM4 shared memory setup after READY
+
+Reset CCISM initialization on modem state loss and SCP stop, even if work
+items coalesce. Release previously enabled CCIF2 clocks on partial failure.
+Clear the initialization flag on send error and allow up to three attempts
+while MD is ready and SCP is available. This path follows HS2. Check on a
+cold boot and airplane-mode restart. Compilation and device checks deferred.
