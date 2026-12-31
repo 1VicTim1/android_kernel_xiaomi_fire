@@ -613,6 +613,25 @@ voltage-only hypothesis. Check CCIF control and FS/RPC logs independently.
 The arm64 ECCCI built-in archive and partial link passed. Script syntax
 and mocked adb collection passed. Hardware validation is pending.
 
+### Cross-version VMODEM and SPM source comparison
+The Redmi 12 Inferno 4.19.325 tree has MT6768 CCCI call
+vmd1_pmic_setting_on() before MD start. Its MT6358 implementation restores
+the previously captured VMODEM VOSEL and compares the PMIC DA selector. The
+same tree defines SPM_DVS_LEVEL at SPM base + 0x6b4, with VMODEM level in
+bits 23..16. The secure spm_dvfs_pwrap_cmd() path is used by Helio DVFSRC
+VCORE OPP updates; no direct call from the MT6768 MD1 power-on path was
+found. This supports reading SPM_DVS_LEVEL during the failure, but does not
+prove that this command controls the observed VMODEM selector.
+
+The checked out MoonL1ght-Team 6.6 branch has no MTK vendor ECCCI or MT6768
+SPM implementation. The referenced 6.6 vendor module dump remains useful
+for behavioral comparison, but cannot establish source-level control flow.
+The 6.12 fork now records active and programmed PMIC selectors alongside
+SPM level through HS2, preserves the first handshake in mddriver/md1_boot,
+and releases the MD VCORE vote on failed start. A PMIC/regmap write count
+of zero still cannot see secure firmware, SPM/PMIC_WRAP, or MD-originated
+changes. No new root cause or safe VMODEM policy change is established.
+
 ### MT6768 modem AUXADC
 MoonL1ght 17.0 vendor modules (61aa403) use calibrated ADC codes for
 MD RPC. Fire DT selects mt6765-auxadc, channel 2, NVMEM offset 0x1a8,
