@@ -989,3 +989,25 @@ and MUSB objects compiled and linked together. Hardware pending. Compare
 wall -> laptop -> wall, also during ADB. Inspect fire-charger BC1.2 ret
 (-11 controller pending, -106 active gadget, -110 timeout), subsequent
 type and IINLIM, usb_type and charge_counter over five minutes.
+
+### MD1 HS2 queue recovery and first-boot evidence
+
+The paired report's modem trace is from adb15361b-dirty. Its equal RX/TX
+cursors at 1 and 5 seconds do not establish a lost notification. The
+55101c5fc attachment covers USB power only. Do not infer firmware identity
+from P58 alone or change VMODEM based on this comparison.
+
+Serialize the BUSY test, claim and TCHNUM write with the CCIF access
+gate. Preserve an unsent ring notification across gated access. During
+HS2 wait check the normal control, RPC and FS queues every ~100 ms in
+the first second and ~500 ms thereafter, including waits extended by FS.
+Retry only a skipped notification with unread data. No payload replay.
+The last pre-recovery sample for the first handshake is retained in
+ccif_boot. accessible=0 means MMIO was gated. last_ms=0 means no sample.
+
+ARM64 ECCCI build and partial link with SCP, MDPM and Fire power passed.
+Host tests for CCIF, ADC, GPIO, VCORE and SPM passed. No full boot or
+device test. After cold boot run bash scripts/fire-hs2-pair.sh from a
+host with adb and compare ccif_boot, md1_boot, spm_boot, READY, baseband,
+SIM registration and LTE data. The optional detailed request trace still
+requires a permitted root shell. No SELinux changes.

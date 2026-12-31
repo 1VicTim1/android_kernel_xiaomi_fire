@@ -520,10 +520,12 @@ static struct fire_trace {
 	struct fire_request req[FIRE_TRACE_NR];
 } fire_trace;
 static bool fire_recording;
+static unsigned int log_after;
 
 void ccif_hs2_begin(void)
 {
 	guard(spinlock_irqsave)(&ccif_boot_lock);
+	log_after = 0;
 	if (fire_trace.outcome || fire_trace.start_us)
 		return;
 	fire_trace.start_us = ktime_to_us(ktime_get());
@@ -1064,26 +1066,25 @@ static irqreturn_t md_ccif_isr0(int irq, void *data)
 /* Ring and SRAM notifications share the same hardware busy bits. */
 static int md_ccif_send(int channel_id, bool *pending)
 {
-	int busy = 0;
-	struct md_ccif_ctrl *ccif_ctrl = ccci_ccif_ctrl;
+	void __iomem *base = ccci_ccif_ctrl->ccif_ap_base;
 
-	busy = ccif_read32(ccif_ctrl->ccif_ap_base, APCCIF_BUSY);
+	/* BUSY and TCHNUM form a single notification. Do not lose a
+	 * pending kick when register access is gated between writes.
+	 */
+	guard(spinlock_irqsave)(&devapc_flag_lock);
 	if (pending)
-		*pending = !!(busy & BIT(channel_id));
-	if (busy & (1 << channel_id)) {
-		if (channel_id == H2D_SRAM) {
-			CCCI_ERROR_LOG(0, TAG, "HS1 CCIF SRAM busy, notification not sent\n");
-			return -EBUSY;
-		}
-		CCCI_REPEAT_LOG(0, TAG, "CCIF channel %d busy\n", channel_id);
-	} else {
-		ccif_write32(ccif_ctrl->ccif_ap_base,
-			APCCIF_BUSY, 1 << channel_id);
-		ccif_write32(ccif_ctrl->ccif_ap_base,
-			APCCIF_TCHNUM, channel_id);
-		CCCI_REPEAT_LOG(0, TAG, "CCIF start=0x%x\n",
-			ccif_read32(ccif_ctrl->ccif_ap_base, APCCIF_START));
-	}
+		*pending = true;
+	if (devapc_check_flag != 1)
+		return -EAGAIN;
+	if (ioread32(base + APCCIF_BUSY) & BIT(channel_id))
+		return channel_id == H2D_SRAM ? -EBUSY : 0;
+
+	writel(BIT(channel_id), base + APCCIF_BUSY);
+	mb();
+	writel(channel_id, base + APCCIF_TCHNUM);
+	mb();
+	if (pending)
+		*pending = false;
 	return 0;
 }
 
@@ -1116,11 +1117,49 @@ static void ccif_retry_boot_tx(struct md_ccif_queue *q)
 				q->index, rd, wr);
 }
 
+static const u8 boot_queues[] = { 0, 1, 4 };
+
+struct fire_ccif_sample {
+	u32 ms, busy, rch;
+	unsigned long ctl_rx, ctl_tx, rpc_rx, rpc_tx, fs_rx, fs_tx;
+	bool accessible;
+	struct {
+		u32 rd, wr, tx_rd, tx_wr;
+		u64 irq;
+	} q[ARRAY_SIZE(boot_queues)];
+};
+
+static struct fire_ccif_sample fire_last;
+
+static ssize_t ccif_boot_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct fire_ccif_sample snap;
+	const char *outcome;
+	int i, len;
+
+	scoped_guard(spinlock_irqsave, &ccif_boot_lock) {
+		snap = fire_last;
+		outcome = fire_trace.outcome ?: (fire_trace.start_us ? "waiting" : "no HS1");
+	}
+	len = sysfs_emit(buf, "first HS1 outcome=%s last_ms=%u accessible=%d busy=%x rch=%x\n",
+			 outcome, snap.ms, snap.accessible, snap.busy, snap.rch);
+	if (!snap.ms)
+		return len;
+	len += sysfs_emit_at(buf, len, "RX/TX ctl=%lu/%lu rpc=%lu/%lu fs=%lu/%lu\n",
+			     snap.ctl_rx, snap.ctl_tx, snap.rpc_rx, snap.rpc_tx,
+			     snap.fs_rx, snap.fs_tx);
+	for (i = 0; i < ARRAY_SIZE(boot_queues); i++)
+		len += sysfs_emit_at(buf, len, "q%u RX=%u/%u TX=%u/%u irq=%llu\n",
+				     boot_queues[i], snap.q[i].rd, snap.q[i].wr,
+				     snap.q[i].tx_rd, snap.q[i].tx_wr, snap.q[i].irq);
+	return len;
+}
+static DEVICE_ATTR_RO(ccif_boot);
+
 void ccif_check_hs2(unsigned int elapsed_ms)
 {
-	/* MT6768 normal queues: control, RPC and filesystem. */
-	static const u8 boot_queues[] = { 0, 1, 4 };
 	struct md_ccif_ctrl *ctrl = ccci_ccif_ctrl;
+	struct fire_ccif_sample snap = { .ms = elapsed_ms };
 	unsigned long *cnt;
 	int i;
 
@@ -1129,36 +1168,53 @@ void ccif_check_hs2(unsigned int elapsed_ms)
 	    ccci_fsm_get_md_state() != BOOT_WAITING_FOR_HS2)
 		return;
 
-	ccif_dump_boot_tail();
 	cnt = ctrl->traffic_info.logic_ch_pkt_cnt;
-	CCCI_NORMAL_LOG(0, TAG,
-		"HS2 wait %ums busy=%x rch=%x RX/TX ctl=%lu/%lu rpc=%lu/%lu fs=%lu/%lu\n",
-		elapsed_ms, ccif_read32(ctrl->ccif_ap_base, APCCIF_BUSY),
-		ccif_read32(ctrl->ccif_ap_base, APCCIF_RCHNUM),
-		READ_ONCE(cnt[CCCI_CONTROL_RX]), READ_ONCE(cnt[CCCI_CONTROL_TX]),
-		READ_ONCE(cnt[CCCI_RPC_RX]), READ_ONCE(cnt[CCCI_RPC_TX]),
-		READ_ONCE(cnt[CCCI_FS_RX]), READ_ONCE(cnt[CCCI_FS_TX]));
-
+	snap.ctl_rx = READ_ONCE(cnt[CCCI_CONTROL_RX]);
+	snap.ctl_tx = READ_ONCE(cnt[CCCI_CONTROL_TX]);
+	snap.rpc_rx = READ_ONCE(cnt[CCCI_RPC_RX]);
+	snap.rpc_tx = READ_ONCE(cnt[CCCI_RPC_TX]);
+	snap.fs_rx = READ_ONCE(cnt[CCCI_FS_RX]);
+	snap.fs_tx = READ_ONCE(cnt[CCCI_FS_TX]);
+	scoped_guard(spinlock_irqsave, &devapc_flag_lock) {
+		if (devapc_check_flag == 1) {
+			snap.accessible = true;
+			snap.busy = ioread32(ctrl->ccif_ap_base + APCCIF_BUSY);
+			snap.rch = ioread32(ctrl->ccif_ap_base + APCCIF_RCHNUM);
+		}
+	}
 	for (i = 0; i < ARRAY_SIZE(boot_queues); i++) {
 		struct md_ccif_queue *q = &ctrl->rxq[boot_queues[i]];
 		struct ccci_ringbuf *rb = READ_ONCE(q->ringbuf);
-		u32 rd, wr;
 
 		if (!rb || rb != q->ringbuf_bak[RB_NORMAL])
 			continue;
+		snap.q[i].rd = READ_ONCE(rb->rx_control.read);
+		snap.q[i].wr = READ_ONCE(rb->rx_control.write);
+		snap.q[i].tx_rd = READ_ONCE(rb->tx_control.read);
+		snap.q[i].tx_wr = READ_ONCE(rb->tx_control.write);
+		snap.q[i].irq = READ_ONCE(ctrl->isr_cnt[boot_queues[i]]);
+		if (!snap.accessible)
+			continue;
 		ccif_retry_boot_tx(&ctrl->txq[boot_queues[i]]);
-		rd = READ_ONCE(rb->rx_control.read);
-		wr = READ_ONCE(rb->rx_control.write);
-		CCCI_NORMAL_LOG(0, TAG, "HS2 q%u RX=%u/%u TX=%u/%u irq=%llu\n",
-				q->index, rd, wr, READ_ONCE(rb->tx_control.read),
-				READ_ONCE(rb->tx_control.write),
-				READ_ONCE(ctrl->isr_cnt[boot_queues[i]]));
-		/* A missed doorbell can leave a packet queued indefinitely.
-		 * Only the normal worker validates and consumes ring entries.
-		 */
-		if (rd != wr && q->worker && queue_work(q->worker, &q->qwork))
-			CCCI_NORMAL_LOG(0, TAG, "HS2 requeued q%u\n", q->index);
+		if (snap.q[i].rd != snap.q[i].wr && q->worker)
+			queue_work(q->worker, &q->qwork);
 	}
+	scoped_guard(spinlock_irqsave, &ccif_boot_lock) {
+		if (fire_recording)
+			fire_last = snap;
+	}
+	if (elapsed_ms < log_after)
+		return;
+	log_after = elapsed_ms + (elapsed_ms < 1000 ? 900 : 4000);
+	ccif_dump_boot_tail();
+	CCCI_NORMAL_LOG(0, TAG,
+		"HS2 wait %ums busy=%x rch=%x RX/TX ctl=%lu/%lu rpc=%lu/%lu fs=%lu/%lu accessible=%d\n",
+		elapsed_ms, snap.busy, snap.rch, snap.ctl_rx, snap.ctl_tx,
+		snap.rpc_rx, snap.rpc_tx, snap.fs_rx, snap.fs_tx, snap.accessible);
+	for (i = 0; i < ARRAY_SIZE(boot_queues); i++)
+		CCCI_NORMAL_LOG(0, TAG, "HS2 q%u RX=%u/%u TX=%u/%u irq=%llu\n",
+				boot_queues[i], snap.q[i].rd, snap.q[i].wr,
+				snap.q[i].tx_rd, snap.q[i].tx_wr, snap.q[i].irq);
 }
 
 static int md_ccif_op_give_more(unsigned char hif_id, unsigned char qno)
@@ -2162,6 +2218,14 @@ int ccci_ccif_hif_init(struct platform_device *pdev, unsigned char hif_id)
 	return 0;
 }
 
+static struct attribute *fire_ccif_attrs[] = {
+	&dev_attr_ccif_boot.attr,
+	NULL,
+};
+static const struct attribute_group fire_ccif_group = {
+	.attrs = fire_ccif_attrs,
+};
+
 int ccci_hif_ccif_probe(struct platform_device *pdev)
 {
 	int ret;
@@ -2172,6 +2236,8 @@ int ccci_hif_ccif_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	if (devm_device_add_group(&pdev->dev, &fire_ccif_group))
+		dev_warn(&pdev->dev, "cannot expose CCIF boot sample\n");
 	return 0;
 }
 

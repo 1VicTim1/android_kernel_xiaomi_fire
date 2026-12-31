@@ -1495,7 +1495,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 {
 	int ret;
 	static const unsigned int samples_ms[] = { 250, 500, 1000, 5000 };
-	unsigned int sample = 0;
+	unsigned int sample = 0, next_check = 100;
 	ktime_t hs1_sent = 0;
 	const char *failure = "start failed";
 	int count = 0, user_exit = 0, hs1_got = 0, hs2_got = 0;
@@ -1604,6 +1604,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 				hs1_sent = ktime_get();
 				md1_sample_start(hs1_sent);
 				sample = 0;
+				next_check = 100;
 				spin_lock_irqsave(&ctl->event_lock, flags);
 			} else if (event->event_id == CCCI_EVENT_HS2) {
 				/* A stale HS2 must not complete a new start before HS1. */
@@ -1621,14 +1622,17 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		}
 		if (hs2_got)
 			goto success;
-		if (hs1_got && sample < ARRAY_SIZE(samples_ms)) {
+		if (hs1_got) {
 			unsigned int elapsed = ktime_ms_delta(ktime_get(), hs1_sent);
 
-			if (elapsed >= samples_ms[sample]) {
+			if (sample < ARRAY_SIZE(samples_ms) && elapsed >= samples_ms[sample]) {
 				md1_log_boot_voltage("waiting for HS2", false);
-				if (samples_ms[sample] >= 1000)
-					ccif_check_hs2(elapsed);
 				sample++;
+			}
+			/* FS can extend boot well beyond the voltage sample window. */
+			if (elapsed >= next_check) {
+				ccif_check_hs2(elapsed);
+				next_check = elapsed + (elapsed < 1000 ? 100 : 500);
 			}
 		}
 		/* defeatured for now, just enlarge BOOT_TIMEOUT */
