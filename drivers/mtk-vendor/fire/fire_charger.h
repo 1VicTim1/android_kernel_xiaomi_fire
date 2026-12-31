@@ -23,7 +23,9 @@ static inline int fire_charger_get(struct fire_charger_state *st)
 
 #if IS_BUILTIN(CONFIG_FIRE_CHARGER)
 void fire_charger_typec_current(bool high);
+void fire_charger_attached(void);
 #else
+static inline void fire_charger_attached(void) { }
 static inline void fire_charger_typec_current(bool high) { }
 #endif
 

@@ -23,6 +23,12 @@ static struct { int lock, port_mode, is_host; struct { int speed; } g; } port, *
 static struct { unsigned cb1, cb2; } fire_chg = {1,2};
 struct fire_charger_state { int online, faults, vbus_mv, vbus_type; bool typec_rp; };
 static unsigned lines, calls, fail;
+#define REG02 2
+#define REG0B 11
+#define REG0B_PG_STAT 4
+#define REG0B_VBUS_STAT 224
+#define FIELD_GET(m,v) (((v)&(m))>>5)
+static unsigned result = 4 | (3<<5);
 static void gpio_set_value(unsigned pin, int on) {
     if (on) lines |= pin; else lines &= ~pin;
 }
@@ -32,10 +38,10 @@ static int start(unsigned mask, unsigned val) {
     return fail==1 ? -EIO : 0;
 }
 #define regmap_update_bits(m,r,mask,v) start(mask,v)
-#define regmap_read_poll_timeout(m,r,reg,cond,d,t) ((reg)=0, !(cond) || fail==2 ? -ETIMEDOUT : 0)
+#define regmap_read_poll_timeout(m,r,reg,cond,d,t) ((reg)=(r)==REG02 ? 0 : result, assert(lines==3), !(cond) || fail==2 ? -ETIMEDOUT : 0)
 """
 code += src[src.index("#define  REG02_HVDCP_EN"):src.index("#define REG03")]
-code += usb[usb.index("bool mt6768_musb_route_bc12"):usb.index("static void mt6768_set_port")]
+code += usb[usb.index("int mt6768_musb_route_bc12"):usb.index("static void mt6768_set_port")]
 code += src[src.index("static bool fire_5v_input"):src.index("static void fire_chg_update")]
 code += r"""
 int main(void) {
@@ -58,16 +64,24 @@ int main(void) {
     assert(!fire_extra_current(&st,true));
     st.vbus_mv=5000; st.faults=1;
     assert(!fire_extra_current(&st,true));
-    assert(fire_bc12_detect()==-EBUSY);
+    assert(fire_bc12_detect()==-EAGAIN);
     mt6768_port=&port;
     assert(fire_bc12_detect()==-EBUSY);
     port.port_mode=2; port.is_host=1; assert(fire_bc12_detect()==-EBUSY);
-    port.is_host=0; port.g.speed=3; assert(fire_bc12_detect()==-EBUSY);
+    port.is_host=0; port.g.speed=3; assert(fire_bc12_detect()==-EISCONN);
     assert(!calls && !lines);
     port.g.speed=0;
     assert(!fire_bc12_detect() && !lines);
+    result=0;
+    assert(fire_bc12_detect()==-ENOLINK && !lines);
+    for (unsigned type=0; type<=6; type++) {
+        result=4 | (type<<5);
+        assert(fire_bc12_detect()==(type>=1 && type<=4 ? 0 : -ETIMEDOUT));
+        assert(!lines);
+    }
+    assert(calls==9);
     fail=1; assert(fire_bc12_detect()==-EIO && !lines);
-    fail=2; assert(fire_bc12_detect()==-ETIMEDOUT && !lines && calls==3);
+    fail=2; assert(fire_bc12_detect()==-ETIMEDOUT && !lines && calls==11);
 }
 """
 with tempfile.TemporaryDirectory() as tmp:

@@ -147,6 +147,8 @@ static void fire_husb311_update(struct fire_husb311 *chip)
 			chip->partner = NULL;
 			return;
 		}
+		if (pwr_role == TYPEC_SINK)
+			fire_charger_attached();
 	} else if (!attached && chip->partner) {
 		typec_unregister_partner(chip->partner);
 		chip->partner = NULL;

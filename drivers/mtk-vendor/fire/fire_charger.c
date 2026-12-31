@@ -76,9 +76,10 @@ static struct {
 	struct wakeup_source *ws;
 	unsigned long next_dump;
 	unsigned int retries;
-	atomic_t irq_pending;
+	atomic_t irq_pending, new_attach;
 	bool bc12_available;
 	unsigned int bc12_left;
+	int bc12_status;
 	unsigned int cb1, cb2;
 	unsigned long bc12_after;
 	bool ready;
@@ -125,6 +126,15 @@ static void fire_rp_expire(struct work_struct *work)
 }
 
 #if IS_BUILTIN(CONFIG_FIRE_CHARGER)
+/* CC can see a cable change between two SYV690 VBUS samples. */
+void fire_charger_attached(void)
+{
+	guard(mutex)(&fire_chg_lock);
+	atomic_set(&fire_chg.new_attach, 1);
+	if (fire_chg.ready)
+		mod_delayed_work(system_wq, &fire_chg.work, 0);
+}
+
 void fire_charger_typec_current(bool high)
 {
 	guard(mutex)(&fire_chg_lock);
@@ -216,8 +226,9 @@ static int fire_bc12_detect(void)
 	unsigned int reg;
 	int ret;
 
-	if (!mt6768_musb_route_bc12(fire_chg.cb1, fire_chg.cb2))
-		return -EBUSY;
+	ret = mt6768_musb_route_bc12(fire_chg.cb1, fire_chg.cb2);
+	if (ret)
+		return ret;
 
 	usleep_range(1000, 2000);
 	ret = regmap_update_bits(fire_chg.map, REG02,
@@ -227,6 +238,18 @@ static int fire_bc12_detect(void)
 		usleep_range(10000, 12000);
 		ret = regmap_read_poll_timeout(fire_chg.map, REG02, reg,
 					       !(reg & REG02_FORCE_DPDM), 10000, 300000);
+	}
+	/* FORCE_DPDM clearing can precede VBUS_STAT. Keep the switch on
+	 * the charger until classification settles, as on Fire 4.19.
+	 */
+	if (!ret) {
+		ret = regmap_read_poll_timeout(fire_chg.map, REG0B, reg,
+				!(reg & REG0B_PG_STAT) ||
+				(FIELD_GET(REG0B_VBUS_STAT, reg) >= 1 &&
+				 FIELD_GET(REG0B_VBUS_STAT, reg) <= 4),
+				20000, 500000);
+		if (!ret && !(reg & REG0B_PG_STAT))
+			ret = -ENOLINK;
 	}
 	gpio_set_value(fire_chg.cb1, 0);
 	gpio_set_value(fire_chg.cb2, 0);
@@ -288,9 +311,10 @@ static void fire_chg_update(void)
 		fire_chg.next_dump = jiffies + 60 * HZ;
 	}
 	mutex_lock(&fire_chg_lock);
-	if (cable) {
+	if (atomic_xchg(&fire_chg.new_attach, 0) || cable) {
 		fire_chg.bc12_left = 2;
-		fire_chg.bc12_after = jiffies + 2 * HZ;
+		fire_chg.bc12_status = 0;
+		fire_chg.bc12_after = jiffies;
 	}
 	if (cable && st.online)
 		__pm_stay_awake(fire_chg.ws);
@@ -323,27 +347,37 @@ static void fire_chg_update(void)
 	if (!st.online)
 		__pm_relax(fire_chg.ws);
 
-	/* Allow enumeration first. A transient PG/ADC miss must not use up
-	 * the only chance to classify a newly attached adapter.
+	/* Run at the first valid sample. A live gadget owns D+/D-.
+	 * Missing PG or an unprobed MUSB does not consume an attempt.
 	 */
 	if (fire_chg.bc12_available && fire_chg.bc12_left && st.online) {
+		int ret;
+
 		if (st.typec_rp || (st.vbus_type >= 1 && st.vbus_type <= 4)) {
 			fire_chg.bc12_left = 0;
-		} else if (time_before(jiffies, fire_chg.bc12_after)) {
+			return;
+		}
+		if (!power_good || !fire_bc12_candidate(&st)) {
+			pr_debug("fire-charger: BC1.2 waiting REG0B=%#x REG11=%#x faults=%#x\n",
+				 r0b, r11, r0c);
+			return;
+		}
+		if (time_before(jiffies, fire_chg.bc12_after)) {
 			fire_chg.retries = 1;
-		} else {
+			return;
+		}
+		ret = fire_bc12_detect();
+		if (ret == fire_chg.bc12_status &&
+		    (ret == -EISCONN || ret == -EAGAIN || ret == -EBUSY))
+			return;
+		fire_chg.bc12_status = ret;
+		if (ret != -EBUSY && ret != -EAGAIN && ret != -EISCONN) {
 			fire_chg.bc12_left--;
-			if (power_good && fire_bc12_candidate(&st)) {
-				int ret = fire_bc12_detect();
-
-				if (ret == -EBUSY)
-					fire_chg.bc12_left = 0;
-				pr_info("fire-charger: BC1.2 retry type %u ret=%d\n",
-					st.vbus_type, ret);
-			}
-			fire_chg.bc12_after = jiffies + 2 * HZ;
 			fire_chg.retries = 1;
 		}
+		fire_chg.bc12_after = jiffies + 2 * HZ;
+		pr_info_ratelimited("fire-charger: BC1.2 type=%u ret=%d left=%u REG0B=%#x REG11=%#x\n",
+				    st.vbus_type, ret, fire_chg.bc12_left, r0b, r11);
 	}
 }
 

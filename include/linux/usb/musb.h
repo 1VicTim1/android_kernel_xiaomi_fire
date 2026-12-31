@@ -10,6 +10,7 @@
 
 #ifndef __LINUX_USB_MUSB_H
 #define __LINUX_USB_MUSB_H
+#include <linux/errno.h>
 
 /* The USB role is defined by the connector used on the board, so long as
  * standards are being followed.  (Developer boards sometimes won't.)
@@ -127,11 +128,11 @@ static inline int musb_mailbox(enum musb_vbus_id_status status)
 #endif
 
 #if IS_BUILTIN(CONFIG_USB_MUSB_MEDIATEK) && IS_BUILTIN(CONFIG_FIRE_CHARGER)
-bool mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2);
+int mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2);
 #else
-static inline bool mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2)
+static inline int mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2)
 {
-	return false;
+	return -ENODEV;
 }
 #endif
 

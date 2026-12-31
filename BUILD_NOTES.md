@@ -973,3 +973,19 @@ Finish reads before returning space to MD. Linux queue locks alone do
 not synchronize the modem. No wire format or ring size changes. Check
 for bad header/footer messages during startup and sustained traffic.
 Validation pending.
+
+### Fire SYV690 attachment and BC1.2 classification
+
+Start detection at the first valid 5 V sample. Re-arm on HUSB311 sink
+attachment, including a cable swap missed by VBUS polling. Wait for
+REG0B classification after FORCE_DPDM before releasing CB1/CB2 (up to
+500 ms). Keep two actual attempts, with no attempt consumed on missing
+PG, an unprobed controller, host mode or active gadget. No change to
+IINLIM policy or high voltage negotiation.
+
+Host BC1.2, battery and input tests passed, including unplug, unresolved
+type, active gadget and register errors. ARM64 charger, HUSB311, battery
+and MUSB objects compiled and linked together. Hardware pending. Compare
+wall -> laptop -> wall, also during ADB. Inspect fire-charger BC1.2 ret
+(-11 controller pending, -106 active gadget, -110 timeout), subsequent
+type and IINLIM, usb_type and charge_counter over five minutes.

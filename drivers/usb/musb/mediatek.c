@@ -278,19 +278,21 @@ static DEFINE_MUTEX(mt6768_port_lock);
 static struct musb *mt6768_port;
 
 /* Serialize the switch with RESET. A suspended gadget also retains its speed. */
-bool mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2)
+int mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2)
 {
 	guard(mutex)(&mt6768_port_lock);
 	if (!mt6768_port)
-		return false;
+		return -EAGAIN;
 
 	guard(spinlock_irqsave)(&mt6768_port->lock);
 	if (mt6768_port->port_mode != MUSB_PERIPHERAL ||
-	    mt6768_port->is_host || mt6768_port->g.speed != USB_SPEED_UNKNOWN)
-		return false;
+	    mt6768_port->is_host)
+		return -EBUSY;
+	if (mt6768_port->g.speed != USB_SPEED_UNKNOWN)
+		return -EISCONN;
 	gpio_set_value(cb1, 1);
 	gpio_set_value(cb2, 1);
-	return true;
+	return 0;
 }
 
 static void mt6768_set_port(struct device *dev, struct musb *musb)
