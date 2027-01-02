@@ -1536,6 +1536,10 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 {
 	int ret;
 	static const unsigned int samples_ms[] = { 250, 500, 1000, 5000 };
+	static const unsigned int vmodem_retry_ms[] = { 20, 100, 350, 425 };
+	struct fire_vmodem_boot vmodem = {};
+	unsigned int vmodem_retry = 0;
+	unsigned long vmodem_deadline;
 	unsigned int sample = 0, next_check = 100;
 	ktime_t hs1_sent = 0;
 	const char *failure = "start failed";
@@ -1608,6 +1612,8 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	mtk_clear_md_violation();
 	smpu_clear_md_violation();
 #endif
+	fire_vmodem_boot_begin(&vmodem);
+	vmodem_deadline = jiffies + msecs_to_jiffies(1500);
 	ret = ccci_md_start();
 	if (ret)
 		goto fail;
@@ -1615,6 +1621,8 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	failure = "HS1 timeout";
 	count = 0;
 	while (count < BOOT_TIMEOUT/EVENT_POLL_INTEVAL && !needforcestop) {
+		if (vmodem.active && time_after_eq(jiffies, vmodem_deadline))
+			fire_vmodem_boot_end(&vmodem);
 		/* Take ownership before running callbacks and preparing runtime
 		 * data. Leave exception events queued for the EE handler.
 		 */
@@ -1645,6 +1653,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 				if (ret)
 					goto fail;
 				ccci_md_dump_info(DUMP_MD_BOOTUP_STATUS, NULL, 0);
+				fire_vmodem_boot_refresh(&vmodem);
 				md1_log_boot_voltage("HS1", false);
 				/* this API would alloc skb */
 				failure = "HS1 send failed";
@@ -1675,6 +1684,11 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		if (hs1_got) {
 			unsigned int elapsed = ktime_ms_delta(ktime_get(), hs1_sent);
 
+			if (vmodem.active && vmodem_retry < ARRAY_SIZE(vmodem_retry_ms) &&
+			    elapsed >= vmodem_retry_ms[vmodem_retry]) {
+				fire_vmodem_boot_refresh(&vmodem);
+				vmodem_retry++;
+			}
 			if (sample < ARRAY_SIZE(samples_ms) && elapsed >= samples_ms[sample]) {
 				md1_log_boot_voltage("waiting for HS2", false);
 				sample++;
@@ -1698,6 +1712,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 fail:
 	ccif_hs2_end(failure);
 	md1_log_boot_voltage(failure, true);
+	fire_vmodem_boot_end(&vmodem);
 	if (hs1_got)
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS2_TIMEOUT);
 	else
@@ -1706,6 +1721,7 @@ fail:
 abort_start:
 	ccif_hs2_end("aborted");
 	md1_log_boot_voltage("aborted", true);
+	fire_vmodem_boot_end(&vmodem);
 cleanup_failed:
 	ccci_md_post_start(false);
 	fsm_finish_command(ctl, cmd, -1);
@@ -1716,6 +1732,7 @@ success:
 	ctl->curr_state = CCCI_FSM_READY;
 	ccif_hs2_end("HS2 READY");
 	md1_log_boot_voltage("HS2 READY", true);
+	fire_vmodem_boot_end(&vmodem);
 	ccci_md_post_start(true);
 	fsm_finish_command(ctl, cmd, 1);
 release:

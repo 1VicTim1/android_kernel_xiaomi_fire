@@ -30,6 +30,8 @@
 #include <mach/mt6605.h>
 #endif
 
+#include <linux/mfd/mt6358/registers.h>
+#include <linux/regmap.h>
 #include <linux/regulator/consumer.h> /* for MD PMIC */
 
 #include "ccci_core.h"
@@ -2013,10 +2015,121 @@ static void md1_watch_start(void)
 }
 #endif
 
+/*
+ * MT6358 VOSEL_SLEEP uses bits 6:0 of CON1, per the MT6768 4.19 PMIC
+ * definitions. ELR0 is the active selector; DBG0 reports the live selector.
+ */
+#define FIRE_VMODEM_CON1		0x158a
+#define FIRE_VMODEM_VOSEL_MASK	0x7fU
+#define FIRE_VMODEM_750MV_SEL	0x28
+
+static bool fire_vmodem_hs2;
+module_param(fire_vmodem_hs2, bool, 0400);
+MODULE_PARM_DESC(fire_vmodem_hs2, "Test the Fire MT6358 VMODEM boot selectors");
+
+static struct regmap *fire_vmodem_map(void)
+{
+	struct regulator *reg = md_reg_table[0].reg_ref;
+	unsigned int addr, mask;
+	struct regmap *map;
+
+	if (ap_plat_info != 6768 || md_cd_plat_val_ptr.md_gen != 6293 ||
+	    IS_ERR_OR_NULL(reg) ||
+	    regulator_get_hardware_vsel_register(reg, &addr, &mask) ||
+	    addr != MT6358_BUCK_VMODEM_ELR0 || mask != FIRE_VMODEM_VOSEL_MASK)
+		return NULL;
+	map = regulator_get_regmap(reg);
+	return IS_ERR(map) ? NULL : map;
+}
+
+void fire_vmodem_boot_begin(struct fire_vmodem_boot *boot)
+{
+	struct regmap *map;
+	unsigned int saved;
+	int ret;
+
+	if (!fire_vmodem_hs2)
+		return;
+	map = fire_vmodem_map();
+	if (!map || md_reg_table[0].reg_vol0 != 750000 ||
+	    md_reg_table[0].reg_vol1 != 750000 ||
+	    regulator_list_voltage(md_reg_table[0].reg_ref, FIRE_VMODEM_750MV_SEL) != 750000) {
+		pr_warn("fire-md1: VMODEM HS2 test unavailable for this supply or DT voltage\n");
+		return;
+	}
+
+	ret = regmap_read(map, FIRE_VMODEM_CON1, &saved);
+	if (ret) {
+		pr_warn("fire-md1: VMODEM sleep selector read failed: %d\n", ret);
+		return;
+	}
+	boot->saved_sleep = saved & FIRE_VMODEM_VOSEL_MASK;
+	boot->active = true;
+	ret = regmap_update_bits(map, FIRE_VMODEM_CON1, FIRE_VMODEM_VOSEL_MASK,
+				 FIRE_VMODEM_750MV_SEL);
+	pr_info("fire-md1: VMODEM HS2 test start old_sleep=%#x sleep_write=%d\n",
+		boot->saved_sleep, ret);
+}
+
+void fire_vmodem_boot_refresh(struct fire_vmodem_boot *boot)
+{
+	struct regulator *reg = md_reg_table[0].reg_ref;
+	unsigned int sel;
+	struct regmap *map;
+	int ret;
+
+	if (!boot->active)
+		return;
+	map = fire_vmodem_map();
+	if (!map)
+		return;
+
+	ret = regmap_update_bits(map, FIRE_VMODEM_CON1, FIRE_VMODEM_VOSEL_MASK,
+				 FIRE_VMODEM_750MV_SEL);
+	if (ret)
+		pr_warn("fire-md1: VMODEM sleep selector refresh failed: %d\n", ret);
+	ret = regmap_read(map, MT6358_BUCK_VMODEM_ELR0, &sel);
+	if (ret) {
+		pr_warn("fire-md1: VMODEM active selector read failed: %d\n", ret);
+		return;
+	}
+	if ((sel & FIRE_VMODEM_VOSEL_MASK) < FIRE_VMODEM_750MV_SEL) {
+		ret = regulator_sync_voltage(reg);
+		pr_info("fire-md1: VMODEM HS2 active selector was %#x sync=%d\n",
+			sel & FIRE_VMODEM_VOSEL_MASK, ret);
+	}
+}
+
+void fire_vmodem_boot_end(struct fire_vmodem_boot *boot)
+{
+	struct regmap *map;
+	unsigned int sel;
+	int ret;
+
+	if (!boot->active)
+		return;
+	boot->active = false;
+	map = fire_vmodem_map();
+	if (!map)
+		return;
+	ret = regmap_read(map, FIRE_VMODEM_CON1, &sel);
+	if (!ret && (sel & FIRE_VMODEM_VOSEL_MASK) == FIRE_VMODEM_750MV_SEL) {
+		ret = regmap_update_bits(map, FIRE_VMODEM_CON1, FIRE_VMODEM_VOSEL_MASK,
+					 boot->saved_sleep);
+		pr_info("fire-md1: VMODEM HS2 test restore sleep=%#x rc=%d\n",
+			boot->saved_sleep, ret);
+	} else if (ret) {
+		pr_warn("fire-md1: VMODEM sleep selector restore read failed: %d\n", ret);
+	} else {
+		pr_info("fire-md1: VMODEM sleep selector changed to %#x during HS2 test\n",
+			sel & FIRE_VMODEM_VOSEL_MASK);
+	}
+}
+
 void md1_log_boot_voltage(const char *stage, bool final)
 {
 	int i, active_uv = -ENODATA, enabled = -ENODATA, target_uv = -ENODATA;
-	int spm, asleep;
+	int spm, asleep, sleep_uv = -ENODATA;
 	char status[40] = "";
 	s64 us = ktime_to_us(ktime_get());
 
@@ -2052,6 +2165,10 @@ void md1_log_boot_voltage(const char *stage, bool final)
 		    mask && !regmap_read(map, addr, &raw))
 			target_uv = regulator_list_voltage(reg, (raw & mask) >> __ffs(mask));
 
+		if (map && map == fire_vmodem_map() &&
+		    !regmap_read(map, FIRE_VMODEM_CON1, &raw))
+			sleep_uv = regulator_list_voltage(reg, raw & FIRE_VMODEM_VOSEL_MASK);
+
 		active_uv = regulator_get_voltage(reg);
 		enabled = regulator_is_enabled(reg);
 		break;
@@ -2066,8 +2183,8 @@ void md1_log_boot_voltage(const char *stage, bool final)
 		return;
 	fire_used += scnprintf(fire_first_boot + fire_used,
 			       sizeof(fire_first_boot) - fire_used,
-			       "%lld %s active_uV=%d programmed_uV=%d enabled=%d spm_level=%d asleep=%d%s\n",
-			       us, stage, active_uv, target_uv, enabled, spm, asleep, status);
+			       "%lld %s active_uV=%d programmed_uV=%d enabled=%d spm_level=%d asleep=%d sleep_uV=%d%s\n",
+			       us, stage, active_uv, target_uv, enabled, spm, asleep, sleep_uv, status);
 	if (!strcmp(stage, "pre-power") || !strcmp(stage, "HS1"))
 		fire_used += scnprintf(fire_first_boot + fire_used,
 				       sizeof(fire_first_boot) - fire_used,

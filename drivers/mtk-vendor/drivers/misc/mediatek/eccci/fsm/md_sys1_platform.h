@@ -165,6 +165,14 @@ unsigned int ccci_get_ap_plat(void);
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_SPMI_MTK_PMIF)
 extern void spmi_dump_pmif_record_reg(void);
 #endif
+struct fire_vmodem_boot {
+	unsigned int saved_sleep;
+	bool active;
+};
+
+void fire_vmodem_boot_begin(struct fire_vmodem_boot *boot);
+void fire_vmodem_boot_refresh(struct fire_vmodem_boot *boot);
+void fire_vmodem_boot_end(struct fire_vmodem_boot *boot);
 void md1_log_boot_voltage(const char *stage, bool final);
 u32 get_expected_boot_status_val(void);
 #endif				/* __MD_SYS1_PLATFORM_H__ */

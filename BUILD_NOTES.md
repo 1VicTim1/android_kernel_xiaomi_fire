@@ -1127,3 +1127,30 @@ valid is a bitmask of sampled queue IDs. last_tx_read_change_ms is the
 last observed movement between valid samples (zero if unseen), not an
 acknowledgement of the operation. Compare both reports through READY,
 radio service startup, network registration and data.
+
+## Fire VMODEM startup experiment
+
+The current MT6358 driver already programs ELR0 and reads DBG0. The modem
+FSM already holds its VCORE vote across HS2. The supplied working boot
+image had other kernel and ramdisk differences, so the part responsible
+for reaching READY is unconfirmed.
+
+Build a paired boot image with the ROM's existing configuration. To
+enable the VMODEM experiment in one build, append the following to the
+Fire BoardConfig kernel command line.
+
+    BOARD_KERNEL_CMDLINE += ccci_md_all.fire_vmodem_hs2=1
+
+The experiment applies to MT6768 gen93 with a 750 mV DT request and the
+expected MT6358 regulator selector. It programs the CON1 sleep selector
+during modem startup. At HS1 and at a limited number of boot checks it
+reapplies the existing regulator vote if the programmed active selector
+has fallen below the request. The test restores its CON1 change at
+READY, failure, or after a window of about 1.5 s. A firmware change
+observed at cleanup is left intact. The patch also records the sleep
+selector in md1_boot when the experiment is disabled.
+
+Collect the report with bash scripts/fire-hs2-pair.sh --root after a cold
+boot. Check for VMODEM HS2 test start, the three voltage readings in
+md1_boot, and HS2 READY or HS2 timeout. Compare an enabled boot with a
+default boot on the same handset and keep its own NV partitions.
