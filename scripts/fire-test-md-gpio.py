@@ -61,8 +61,14 @@ code += section(src, 'static void ccci_rpc_get_gpio_adc(', 'int ccci_rpc_remap_q
 ccif = (port.parent / 'hif/ccci_hif_ccif.c').read_text()
 code += r'''
 typedef int32_t s32;
+#define U32_MAX UINT32_MAX
 #define BIT(n) (1U << (n))
-static u32 get_unaligned_le32(const u8 *p) {
+static u16 get_unaligned_le16(const void *ptr) {
+    const u8 *p = ptr;
+    return p[0] | p[1]<<8;
+}
+static u32 get_unaligned_le32(const void *ptr) {
+    const u8 *p = ptr;
     return p[0] | p[1]<<8 | p[2]<<16 | (u32)p[3]<<24;
 }
 '''
@@ -103,6 +109,18 @@ static void testSUFFIX(void) {
     fire_decode_rf(&d,packet,sizeof(packet));
     assert(d.kind==FIRE_RF && d.index==ARRAY_SIZE(out.gpioPinValue));
     assert(d.high==1 && d.valid==3 && d.status==2 && d.value==300);
+    assert(d.gpio_pin[0]==47 && d.gpio_pin[1]==0x0f0f0f0f);
+
+    in.adcChNum=2;
+    d.kind=FIRE_UNKNOWN;
+    fire_decode_rf_query(&d,(const u8 *)&in,sizeof(in)-1);
+    assert(d.kind==FIRE_UNKNOWN);
+    fire_decode_rf_query(&d,(const u8 *)&in,sizeof(in));
+    assert(d.kind==FIRE_RF_QUERY && d.index==ARRAY_SIZE(in.gpioPinNum));
+    assert(d.high==in.reqMask && d.valid==1 && d.status==2 && d.value==3);
+    in.reqMask=RPC_REQ_GPIO_VALUE;
+    fire_decode_rf_query(&d,(const u8 *)&in,sizeof(in));
+    assert(d.gpio_pin[0]==37 && d.gpio_pin[1]==U32_MAX);
 }
 """.replace('SUFFIX', suffix)
 code += 'int main(void) {for(base=0;base<=1024;base+=512){test();test_v2();}}'
@@ -111,4 +129,4 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['cc', '-Werror', '-x', 'c', '-', '-o', exe],
                    input=code, text=True, check=True)
     subprocess.run([exe], check=True)
-print('PASS: MD GPIO V1/V2, RF replies, truncated packets, named and numeric pins, bases 0/512/1024')
+print('PASS: MD GPIO V1/V2, RF requests and replies, truncated packets, named and numeric pins, bases 0/512/1024')

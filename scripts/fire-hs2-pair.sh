@@ -16,6 +16,28 @@ if [[ ${1:-} == --diff || ${1:-} == --compare ]]; then
     diff -u --label "$2" --label "$3" <(dt_rows "$2") <(dt_rows "$3")
     exit
 fi
+if [[ ${1:-} == --rf-diff ]]; then
+    [[ $# == 3 ]] || { echo "Usage: $0 --rf-diff FIRST SECOND" >&2; exit 2; }
+    rf_rows() {
+        tr -d '\r' < "$1" | awk '
+            /fire-md1: HS1 (board ADC|memory|smem) / {
+                sub(/^.*fire-md1: /, ""); print
+            }
+            $3 ~ /^rpc-(rx|tx)$/ && $7 ~ /^400[23679e]$/ {
+                $1 = $2 = ""; sub(/^  /, ""); print
+            }
+            /^dt:.*(GPIO[_-]FDD|md_drdi_rf_set_idx|md[_-]auxadc.*io-channels)/ { print }
+        '
+    }
+    for report in "$2" "$3"; do
+        if ! grep -Eq 'fire-md1: HS1 board ADC|rpc-(rx|tx).* 400[23679e] ' "$report"; then
+            echo "Missing RF boot trace in $report" >&2
+            exit 2
+        fi
+    done
+    diff -u --label "$2" --label "$3" <(rf_rows "$2") <(rf_rows "$3")
+    exit
+fi
 adb wait-for-device
 shell=(sh)
 if [[ ${FIRE_ROOT:-0} == 1 || ${1:-} == --root ]]; then

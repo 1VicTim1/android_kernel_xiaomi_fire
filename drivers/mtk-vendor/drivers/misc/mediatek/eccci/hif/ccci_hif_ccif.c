@@ -39,6 +39,7 @@
 #include "ccci_modem.h"
 #include "ccci_bm.h"
 #include "ccci_hif_ccif.h"
+#include "port_rpc.h"
 #include "modem_secure_base.h"
 
 #if IS_ENABLED(CONFIG_OF)
@@ -504,9 +505,11 @@ struct fire_detail {
 	s32 status;
 	u8 kind, index, type, argc;
 	u16 valid, high;
+	u8 rf_set_idx;
+	u32 gpio_pin[GPIO_MAX_COUNT_V2];
 };
 
-enum { FIRE_EINT, FIRE_DTSI, FIRE_FS_HEADER, FIRE_RF, FIRE_UNKNOWN };
+enum { FIRE_EINT, FIRE_DTSI, FIRE_FS_HEADER, FIRE_RF, FIRE_RF_QUERY, FIRE_RF_SCALAR, FIRE_UNKNOWN };
 
 struct fire_request {
 	u64 us;
@@ -570,6 +573,7 @@ static void fire_decode_rf(struct fire_detail *d, const u8 *p, unsigned int len)
 	d->kind = FIRE_RF;
 	d->valid = d->high = 0;
 	for (i = 0; i < pins; i++) {
+		d->gpio_pin[i] = get_unaligned_le32(p + 4 * i);
 		level = get_unaligned_le32(p + 4 * (pins + i));
 		if (level <= 1) {
 			d->valid |= BIT(i);
@@ -580,6 +584,37 @@ static void fire_decode_rf(struct fire_detail *d, const u8 *p, unsigned int len)
 	d->index = pins;
 	d->status = get_unaligned_le32(p + size - 8);
 	d->value = get_unaligned_le32(p + size - 4);
+}
+
+static void fire_decode_rf_query(struct fire_detail *d, const u8 *p, unsigned int size)
+{
+	const struct ccci_rpc_gpio_adc_intput *v1 = (const void *)p;
+	const struct ccci_rpc_gpio_adc_intput_v2 *v2 = (const void *)p;
+	const u8 *pins;
+	unsigned int i;
+
+	if (size == sizeof(*v1)) {
+		d->index = GPIO_MAX_COUNT;
+		pins = (const u8 *)v1->gpioPinNum;
+		d->valid = v1->gpioValidPinMask;
+		d->high = v1->reqMask;
+		d->status = get_unaligned_le32(&v1->adcChNum);
+		d->value = get_unaligned_le32(&v1->adcChMeasCount);
+	} else if (size == sizeof(*v2)) {
+		d->index = GPIO_MAX_COUNT_V2;
+		pins = (const u8 *)v2->gpioPinNum;
+		d->valid = get_unaligned_le16(&v2->gpioValidPinMask);
+		d->high = get_unaligned_le16(&v2->reqMask);
+		d->status = get_unaligned_le32(&v2->adcChNum);
+		d->value = get_unaligned_le32(&v2->adcChMeasCount);
+	} else {
+		return;
+	}
+	if ((d->high & (RPC_REQ_GPIO_PIN | RPC_REQ_GPIO_VALUE)) == RPC_REQ_GPIO_VALUE)
+		for (i = 0; i < d->index; i++)
+			d->gpio_pin[i] = d->valid & BIT(i) ?
+				get_unaligned_le32(pins + 4 * i) : U32_MAX;
+	d->kind = FIRE_RF_QUERY;
 }
 
 /* Length-prefixed RPC arguments are padded to four bytes. Only inspect
@@ -618,10 +653,20 @@ static void fire_decode(struct fire_detail *d, const u8 *p, unsigned int len,
 	size = get_unaligned_le32(p + 8);
 	if (size > len - 12)
 		return;
-	if (word == 0x400e && argc == 1 && size >= 2) {
+	if (word == IPC_RPC_GET_GPIO_ADC_OP && argc == 1) {
+		fire_decode_rf_query(d, p + 12, size);
+	} else if ((word == IPC_RPC_GET_GPIO_VAL_OP || word == IPC_RPC_GET_ADC_VAL_OP) &&
+		   argc == 1 && size == sizeof(u32)) {
+		d->kind = FIRE_RF_SCALAR;
+		d->value = get_unaligned_le32(p + 12);
+	} else if (word == IPC_RPC_DTSI_QUERY_OP && argc == 1 && size >= 2) {
+		static const char rf_set_idx[] = "mediatek,md_drdi_rf_set_idx";
+
 		d->kind = FIRE_DTSI;
 		d->type = p[12];
 		d->index = p[13];
+		d->rf_set_idx = size >= 2 + sizeof(rf_set_idx) &&
+			!memcmp(p + 14, rf_set_idx, sizeof(rf_set_idx));
 	} else if (word == 0x4005 && argc >= 3) {
 		/* Both MD1-SIMn and MD1_SIMn spellings occur. */
 		if (size >= 8 && (!strncasecmp((const char *)p + 12, "MD1-SIM", 7) ||
@@ -686,7 +731,10 @@ static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
 		u32 word = get_unaligned_le32(p);
 
 		if ((path == 1 && word == 0xffff1022) ||
-		    (path == 2 && (word == 0x4005 || word == 0x400e)))
+		    (path == 2 && (word == 0x4005 || word == 0x400e ||
+				   word == IPC_RPC_GET_GPIO_ADC_OP ||
+				   word == IPC_RPC_GET_GPIO_VAL_OP ||
+				   word == IPC_RPC_GET_ADC_VAL_OP)))
 			fire_decode(&detail, p, skb_headlen(skb) - sizeof(*hdr), path, word);
 		if (path == 3 && word == 0xffff4009)
 			fire_decode_rf(&detail, p, skb_headlen(skb) - sizeof(*hdr));
@@ -695,23 +743,26 @@ static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
 			op = word & 0xffff;
 		if (path < 2 && (op < 0x1000 || op > 0x10ff))
 			op = 0;
-		if (path == 2 && word == 0x4009 &&
-		    skb_headlen(skb) >= sizeof(*hdr) + 13 &&
-		    get_unaligned_le32(p + 4) == 1 && get_unaligned_le32(p + 8))
-			mask = p[12] & 0x33;
+		if (detail.kind == FIRE_RF_QUERY)
+			mask = detail.high & 0x33;
 		/* port_rpc.c returns status then EINT value or DTSI retValue.
 		 * A missing DT property can have status 0 and value 0x0f0f0f0f.
 		 */
-		if (path == 3 && (word == 0xffff4005 || word == 0xffff400e) &&
+		if (path == 3 && (word == 0xffff4005 || word == 0xffff400e ||
+				  word == 0xffff4009 || word == 0xffff4002 ||
+				  word == 0xffff4003 || word == 0xffff4006 ||
+				  word == 0xffff4007) &&
 		    skb_headlen(skb) >= sizeof(*hdr) + 24 &&
 		    get_unaligned_le32(p + 4) == 2 && get_unaligned_le32(p + 8) == 4) {
 			u32 size = get_unaligned_le32(p + 16);
 
-			if ((size == 4 || (op == 0x400e && size == 68)) &&
-			    skb_headlen(skb) >= sizeof(*hdr) + 20 + size) {
+			if (size <= skb_headlen(skb) - sizeof(*hdr) - 20 &&
+			    (size == 4 || (op == 0x400e && size == 68) ||
+			     (op == 0x4009 && (size == 32 || size == 56 || size == 88)))) {
 				rpc_args = 2;
 				rpc_status = get_unaligned_le32(p + 12);
-				rpc_value = get_unaligned_le32(p + 20);
+				if (op != IPC_RPC_GET_GPIO_ADC_OP)
+					rpc_value = get_unaligned_le32(p + 20);
 			}
 		}
 	}
@@ -749,7 +800,7 @@ static void fire_request_end(u32 id, u16 seq, int result)
 static int fire_requests_show(struct seq_file *m, void *unused)
 {
 	struct fire_trace *snapshot;
-	u32 i, first;
+	u32 i, first, pin;
 
 	snapshot = kvzalloc(sizeof(*snapshot), GFP_KERNEL);
 	if (!snapshot)
@@ -769,7 +820,9 @@ static int fire_requests_show(struct seq_file *m, void *unused)
 			   req->id, req->us, fire_paths[req->path], req->queue,
 			   req->seq, req->slot, req->op, (u8)req->mask,
 			   req->len, req->result);
-		if (req->rpc_args)
+		if (req->rpc_args && req->op == IPC_RPC_GET_GPIO_ADC_OP)
+			seq_printf(m, " %d -", req->rpc_status);
+		else if (req->rpc_args)
 			seq_printf(m, " %d %08x", req->rpc_status, req->rpc_value);
 		else
 			seq_puts(m, " - -");
@@ -778,12 +831,32 @@ static int fire_requests_show(struct seq_file *m, void *unused)
 			seq_printf(m, " slots=%u,gpio_valid=%03x,gpio_high=%03x,adc_ch=%d,adc_sum=%u",
 				   req->detail.index, req->detail.valid, req->detail.high,
 				   req->detail.status, req->detail.value);
+			seq_puts(m, ",pins=");
+			for (pin = 0; pin < req->detail.index; pin++)
+				seq_printf(m, "%s%d", pin ? "/" : "",
+					   (s32)req->detail.gpio_pin[pin]);
+			break;
+		case FIRE_RF_QUERY:
+			seq_printf(m, " slots=%u,req_mask=%04x,pin_mask=%04x,adc_req_ch=%d,adc_count=%u",
+				   req->detail.index, req->detail.high, req->detail.valid,
+				   req->detail.status, req->detail.value);
+			if ((req->detail.high & (RPC_REQ_GPIO_PIN | RPC_REQ_GPIO_VALUE)) ==
+			    RPC_REQ_GPIO_VALUE) {
+				seq_puts(m, ",input_pins=");
+				for (pin = 0; pin < req->detail.index; pin++)
+					seq_printf(m, "%s%d", pin ? "/" : "",
+						   (s32)req->detail.gpio_pin[pin]);
+			}
+			break;
+		case FIRE_RF_SCALAR:
+			seq_printf(m, " input_id=%u", req->detail.value);
 			break;
 		case FIRE_EINT:
 			seq_printf(m, " sim=%u,attr=%u", req->detail.index, req->detail.value);
 			break;
 		case FIRE_DTSI:
-			seq_printf(m, " req=%u,index=%u", req->detail.type, req->detail.index);
+			seq_printf(m, " req=%u,index=%u,rf_set_idx=%u", req->detail.type,
+				   req->detail.index, req->detail.rf_set_idx);
 			break;
 		case FIRE_FS_HEADER:
 			seq_printf(m, " candidate_argc=%u,first_s32=%d,arg2_len=%u",

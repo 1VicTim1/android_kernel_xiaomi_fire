@@ -900,6 +900,41 @@ static void *ccci_md_get_time_info(struct ccci_runtime_feature *rt_feature,
 	return rt_element;
 }
 
+static void fire_md1_log_layout(struct ccci_modem *md)
+{
+	static const struct {
+		enum SMEM_USER_ID id;
+		const char *name;
+	} regions[] = {
+		{ SMEM_USER_RAW_RUNTIME_DATA, "runtime" },
+		{ SMEM_USER_CCISM_MCU, "ccif" },
+		{ SMEM_USER_CCISM_MCU_EXP, "ccif-exception" },
+		{ SMEM_USER_CCISM_SCP, "scp" },
+		{ SMEM_USER_RAW_AMMS_POS, "amms-pos" },
+		{ SMEM_USER_MD_DRDI, "drdi" },
+	};
+	const struct ccci_mem_layout *layout = &md->mem_layout;
+	const struct ccci_smem_region *region;
+	unsigned int i;
+
+	pr_info("fire-md1: HS1 memory noncache=%pa/%#x cache=%pa/%#x multi_mpu=%u runtime=%u\n",
+		&layout->md_bank4_noncacheable_total.base_md_view_phy,
+		layout->md_bank4_noncacheable_total.size,
+		&layout->md_bank4_cacheable_total.base_md_view_phy,
+		layout->md_bank4_cacheable_total.size,
+		md->multi_md_mpu_support, md->runtime_version);
+
+	for (i = 0; i < ARRAY_SIZE(regions); i++) {
+		region = ccci_md_get_smem_by_user_id(regions[i].id);
+		if (region)
+			pr_info("fire-md1: HS1 smem %s md=%pa offset=%#x size=%#x mapped=%u\n",
+				regions[i].name, &region->base_md_view_phy,
+				region->offset, region->size, !!region->base_ap_view_vir);
+		else
+			pr_info("fire-md1: HS1 smem %s absent\n", regions[i].name);
+	}
+}
+
 static int ccci_md_prepare_runtime_data(unsigned char *data, int length)
 {
 	struct ccci_modem *md = ccci_get_modem();
@@ -1023,6 +1058,10 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length)
 				boot_info.booting_start_id =
 					get_booting_start_id(md);
 				adc_val = ccci_get_adc_mV();
+				if (ccci_get_ap_plat() == 6768)
+					pr_info("fire-md1: HS1 board ADC channel=%d raw=%d mv=%d phone=%u\n",
+						ccci_get_adc_num(), ccci_get_adc_val(),
+						adc_val, adc_val >= 100);
 				/* 0V ~ 0.1V is EVB */
 				if (adc_val >= 100) {
 					CCCI_BOOTUP_LOG(0, FSM,
@@ -1420,6 +1459,8 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length)
 	if (rt_data.error)
 		return rt_data.error;
 	total_len = rt_data.used;
+	if (ccci_get_ap_plat() == 6768)
+		fire_md1_log_layout(md);
 	CCCI_NORMAL_LOG(0, FSM, "HS1 runtime ready: %u bytes, region %u bytes\n",
 			total_len, rt_data_region->size);
 	CCCI_BOOTUP_DUMP_LOG(0, FSM, "AP runtime data\n");
