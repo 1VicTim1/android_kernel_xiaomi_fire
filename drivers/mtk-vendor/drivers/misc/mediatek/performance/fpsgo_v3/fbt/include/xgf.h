@@ -103,6 +103,11 @@ struct xgf_render_if {
 	int filter_dep_task_enable;
 
 	unsigned long master_type;
+
+	/* Per-buffer baseline for builds without the vendor XGF estimator. */
+	u64 sched_runtime_ns;
+	u64 sched_start_ns;
+	u64 sched_sample_ts;
 };
 
 struct xgf_dep {

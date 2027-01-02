@@ -1509,6 +1509,49 @@ tsk_out:
 	return ret;
 }
 
+/*
+ * No dependency graph is available without the vendor estimator. Account
+ * only CPU time actually consumed by this render thread between callbacks.
+ * The queue interval bounds the estimate when the worker is delayed.
+ * Called with xgf_main_lock held.
+ */
+static int xgf_render_runtime(struct xgf_render_if *r, u64 *raw, u64 *ema)
+{
+	struct task_struct *task;
+	u64 runtime, start, delta, interval;
+	u64 prev = r->sched_sample_ts;
+	int weight = xgf_ema_dividend;
+
+	r->sched_sample_ts = 0;
+	rcu_read_lock();
+	task = find_task_by_vpid(r->pid);
+	if (!task || task->tgid != r->tgid) {
+		rcu_read_unlock();
+		return -ESRCH;
+	}
+	start = task->start_boottime;
+	runtime = READ_ONCE(task->se.sum_exec_runtime);
+	rcu_read_unlock();
+
+	delta = runtime - r->sched_runtime_ns;
+	if (start != r->sched_start_ns || runtime < r->sched_runtime_ns)
+		prev = 0;
+	r->sched_start_ns = start;
+	r->sched_runtime_ns = runtime;
+	r->sched_sample_ts = r->cur_queue_end_ts;
+	if (!prev || prev >= r->cur_queue_end_ts || prev != r->prev_queue_end_ts)
+		return -EAGAIN;
+
+	interval = r->cur_queue_end_ts - prev;
+	if (interval > NSEC_PER_SEC)
+		return -EAGAIN;
+	*raw = min(delta, interval);
+	*ema = r->ema_t_cpu ?
+		(*raw * weight + min_t(u64, r->ema_t_cpu, interval) * (10 - weight)) / 10 :
+		*raw;
+	return 0;
+}
+
 void fpsgo_comp2xgf_qudeq_notify(int pid, unsigned long long bufID,
 	unsigned long long *raw_runtime, unsigned long long *run_time,
 	unsigned long long *enq_running_time,
@@ -1554,8 +1597,10 @@ void fpsgo_comp2xgf_qudeq_notify(int pid, unsigned long long bufID,
 	iter->prev_queue_end_ts = def_start_ts > 0 ? def_start_ts : iter->cur_queue_end_ts;
 	iter->cur_queue_end_ts = def_end_ts;
 
-	if (skip)
+	if (skip) {
+		iter->sched_sample_ts = 0;
 		goto out;
+	}
 
 	local_dep_list = xgf_alloc_array(max_local_dep_list_num, sizeof(int));
 	if (!local_dep_list)
@@ -1618,6 +1663,14 @@ void fpsgo_comp2xgf_qudeq_notify(int pid, unsigned long long bufID,
 				t_dequeue_start, t_dequeue_end,
 				t_enqueue_start, t_enqueue_end,
 				iter->prev_queue_end_ts, iter->cur_queue_end_ts);
+	if (ret == -ENOENT && !xgf_est_runtime_fp) {
+		ret = xgf_render_runtime(iter, &local_raw_t_cpu, &local_ema_t_cpu);
+		if (!ret)
+			local_dep_list[local_dep_list_num++] = iter->pid;
+		fpsgo_systrace_c_fbt(iter->pid, iter->bufid, ret, "xgf_render_only");
+	} else {
+		iter->sched_sample_ts = 0;
+	}
 	fpsgo_systrace_c_fbt(iter->pid, iter->bufid, ret, "xgf_ret");
 	iter->raw_t_cpu = local_raw_t_cpu;
 	iter->ema_t_cpu = local_ema_t_cpu;
