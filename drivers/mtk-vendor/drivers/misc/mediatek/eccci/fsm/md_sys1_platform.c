@@ -16,6 +16,7 @@
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
 #include <linux/sched/clock.h>
+#include "ccci_dt.h"
 #include "ccci_config.h"
 #include "ccci_common_config.h"
 #include <linux/clk.h>
@@ -2285,8 +2286,7 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 		return -1;
 	}
 
-	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,ap-plat-info", &ap_plat_info);
+	ret = ccci_dt_platform(dev_ptr->dev.of_node, &ap_plat_info);
 	if (ret < 0)
 		CCCI_ERROR_LOG(0, TAG, "%s: get DTS: ap-plat-info fail\n", __func__);
 	else
@@ -2326,15 +2326,15 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 
 	dev_cfg->major = 0;
 	dev_cfg->minor_base = 0;
-	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,cldma-capability", &dev_cfg->capability);
+	ret = ccci_dt_u32(dev_ptr->dev.of_node, "mediatek,cldma-capability",
+		"mediatek,cldma_capability", &dev_cfg->capability);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:cldma-capability fail\n",
 			__func__);
 		return -1;
 	}
-	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,offset-epon-md1", &hw_info->md_epon_offset);
+	ret = ccci_dt_u32(dev_ptr->dev.of_node, "mediatek,offset-epon-md1",
+		"mediatek,offset_apon_md1", &hw_info->md_epon_offset);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:mediatek,offset-epon-md1 fail\n",
 			__func__);
@@ -2364,14 +2364,20 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 			__func__, hw_info->md_l2sram_base?"l2sram":"mddbgss",
 			hw_info->md_epon_offset, hw_info->md_l2sram_size);
 
-	hw_info->md_wdt_irq_id =
-	 irq_of_parse_and_map(dev_ptr->dev.of_node, 0);
+	/* Legacy MT6768 lists CLDMA, CCIF0, CCIF1, WDT. The newer
+	 * binding puts WDT first and omits CLDMA.
+	 */
+	idx = 0;
+	if (ap_plat_info == 6768 && of_irq_count(dev_ptr->dev.of_node) == 4 &&
+	    of_property_present(dev_ptr->dev.of_node, "mediatek,md_generation") &&
+	    !of_property_present(dev_ptr->dev.of_node, "mediatek,md-generation"))
+		idx = 3;
+	hw_info->md_wdt_irq_id = irq_of_parse_and_map(dev_ptr->dev.of_node, idx);
 	/* Device tree using none flag to register irq,
 	 * sensitivity has set at "irq_of_parse_and_map"
 	 */
 	hw_info->md_wdt_irq_flags = IRQF_TRIGGER_NONE;
-	ret = of_property_read_u32(dev_ptr->dev.of_node,
-		"mediatek,md-generation", &md_cd_plat_val_ptr.md_gen);
+	ret = ccci_dt_generation(dev_ptr->dev.of_node, &md_cd_plat_val_ptr.md_gen);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:md_gen fail\n",
 			__func__);
@@ -2429,7 +2435,16 @@ static int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 	ret = of_property_read_u32(dev_ptr->dev.of_node,
 		"mediatek,power-flow-config",
 		&md_cd_plat_val_ptr.power_flow_config);
-	if (ret < 0) {
+	/* MT6768 4.19 programs SRCCLKENA unconditionally. Fire 6.6
+	 * requests the same step via DT. Respect an explicit zero.
+	 */
+	if (ret == -EINVAL && ap_plat_info == 6768 &&
+	    md_cd_plat_val_ptr.md_gen == 6293 &&
+	    of_device_is_compatible(dev_ptr->dev.of_node, "mediatek,mddriver-mt6768") &&
+	    !of_property_present(dev_ptr->dev.of_node, "mediatek,power-flow-config")) {
+		md_cd_plat_val_ptr.power_flow_config = BIT(SRCCLKENA_SETTING_BIT);
+		dev_info(&dev_ptr->dev, "MD1 using MT6768 SRCCLKENA default\n");
+	} else if (ret < 0) {
 		md_cd_plat_val_ptr.power_flow_config = 0;
 		CCCI_ERROR_LOG(0, TAG, "%s:get DTS:power-flow-config fail\n",
 			__func__);

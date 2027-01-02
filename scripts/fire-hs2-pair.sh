@@ -2,6 +2,19 @@
 # SPDX-License-Identifier: GPL-2.0
 # Read-only. Run from an authorized adb host just after boot.
 set -eu
+# ANDROID_SERIAL selects one phone. FIRE_ROOT=1 uses su on rooted builds.
+# Compare saved DT reports with: bash scripts/fire-hs2-pair.sh --diff first.txt second.txt
+if [[ ${1:-} == --diff ]]; then
+    dt_rows() { tr -d '\r' < "$1" | grep '^dt:' | LC_ALL=C sort; }
+    for report in "$2" "$3"; do
+        if ! grep -q '^dt:.*io-channels=' "$report"; then
+            echo "Missing modem ADC data in $report" >&2
+            exit 2
+        fi
+    done
+    diff -u <(dt_rows "$2") <(dt_rows "$3")
+    exit
+fi
 adb wait-for-device
 shell=(sh)
 if [[ ${FIRE_ROOT:-0} == 1 ]]; then
@@ -9,7 +22,7 @@ if [[ ${FIRE_ROOT:-0} == 1 ]]; then
 fi
 adb shell "${shell[@]}" <<'ANDROID'
 echo "kernel=$(uname -r) slot=$(getprop ro.boot.slot_suffix) uptime=$(cut -d' ' -f1 /proc/uptime)"
-pattern='fire-auxadc:|CCISM|fire-md1:|SPM MD1 clock|MD1 clock request|MT6768 MD1 SPM|md source (request|requeset|release|ack|settle) fail|spmfw init|DRAM type=|dram step|dvfsrc.*(init:|start:|unrecognized|bootloader)|MD1 boot|md-vmodem|md_state change|HS1|HS2|send runtime data|CCIF_CLK_RELEASE|early exception detected|TX:ERR rbf write'
+pattern='fire-auxadc:|CCISM|fire-md1:|SPM MD1 clock|MD1 clock request|MT6768 MD1 SPM|md source (request|requeset|release|ack|settle) fail|spmfw init|DRAM type=|dram step|dvfsrc.*(init:|start:|unrecognized|bootloader)|MD1 boot|md-vmodem|MD1 using MT6768|md_ch =|md_state change|HS1|HS2|send runtime data|CCIF_CLK_RELEASE|early exception detected|TX:ERR rbf write'
 echo '== First MD1 boot, current kernel =='
 for attr in spm_boot md1_boot ccif_boot; do
     found=0
@@ -53,9 +66,13 @@ dt_root=/sys/firmware/devicetree/base
     find . -type d 2>/dev/null | while IFS= read -r node; do
         case "$node" in
             ./reserved-memory/*) props="reg size alignment alloc-ranges no-map reusable" ;;
-            */MD1-SIM*-HOT-PLUG-EINT*|*/MD1_SIM*_HOT_PLUG_EINT*)
+            */MD1-SIM*-HOT-PLUG-EINT*|*/MD1_SIM*_HOT_PLUG_EINT*|*/md1_sim*_hot_plug_eint*)
                 props="interrupts debounce sockettype dedicated src-pin src_pin status" ;;
             */md_attr_node*|*/md-attr-node*) props=attributes ;;
+            */md-auxadc|*/md_auxadc) props="status io-channels" ;;
+            */gpio) props="GPIO_SIM1_HOT_PLUG GPIO_SIM2_HOT_PLUG GPIO_FDD_BAND_SUPPORT_DETECT_1ST_PIN GPIO_FDD_BAND_SUPPORT_DETECT_2ND_PIN GPIO_FDD_BAND_SUPPORT_DETECT_3RD_PIN GPIO_FDD_BAND_SUPPORT_DETECT_4TH_PIN" ;;
+            */mddriver*) props="status interrupts md-vmodem md-vmodem-supply dvfsrc-vcore-supply mediatek,md-generation mediatek,md_generation mediatek,power-flow-config" ;;
+            */auxadc@*) props="mediatek,cali-en-bit mediatek,cali-ge-bit mediatek,cali-oe-bit mediatek,cali-efuse-reg-offset" ;;
             */*ccci*|*/*ccif*|*/*dvfsrc*|*/*vmodem*|*/*md1*|*/*mdauxadc*)
                 props="status reg interrupts md-vmodem-supply dvfsrc-vcore-supply io-channels regulator-min-microvolt regulator-max-microvolt" ;;
             *) continue ;;

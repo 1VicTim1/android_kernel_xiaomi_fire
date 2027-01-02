@@ -353,6 +353,24 @@ static int get_eint_attr_val(struct device_node *node, int index)
 	return ret;
 }
 
+/* Linux 6.12 matches node names case-sensitively. Fire 4.19 uses
+ * lowercase underscores, while 6.6 uses uppercase hyphens.
+ */
+static struct device_node *md_sim_eint_node(unsigned int slot)
+{
+	struct device_node *node;
+	char legacy[32];
+
+	node = of_find_node_by_name(NULL, md_eint_node[slot].node_name);
+	if (!node)
+		node = of_find_node_by_name(NULL, md_map_node[slot].node_name);
+	if (node)
+		return node;
+
+	snprintf(legacy, sizeof(legacy), "md1_sim%u_hot_plug_eint", slot + 1);
+	return of_find_node_by_name(NULL, legacy);
+}
+
 void get_dtsi_eint_node(void)
 {
 	static int init; /*default is 0*/
@@ -367,11 +385,11 @@ void get_dtsi_eint_node(void)
 			CCCI_INIT_LOG(0, RPC, "node %d is NULL\n", i);
 			break;
 		}
-		node = of_find_node_by_name(NULL,
-			eint_node_prop.name[i].node_name);
+		node = md_sim_eint_node(i);
 		if (node != NULL) {
 			eint_node_prop.ExistFlag |= (1U << i);
 			get_eint_attr_val(node, i);
+			of_node_put(node);
 		} else {
 			CCCI_INIT_LOG(0, RPC, "%s: node %d no found\n",
 				     eint_node_prop.name[i].node_name, i);

@@ -36,6 +36,7 @@
 #include <linux/clk.h>
 #include <linux/bits.h>
 
+#include "ccci_dt.h"
 #include "ccci_config.h"
 #include "ccci_common_config.h"
 #include "ccci_core.h"
@@ -173,15 +174,7 @@ static void cldma_dump_register(struct md_cd_ctrl *md_ctrl)
 static inline void cldma_write32_ao_misc(struct md_cd_ctrl *md_ctrl,
 	u32 reg, u32 val)
 {
-	int md_gen;
-	struct device_node *node = NULL;
-
-	node = of_find_compatible_node(NULL, NULL,
-		"mediatek,mddriver");
-	of_property_read_u32(node,
-		"mediatek,md-generation", &md_gen);
-
-	if (md_gen == 6293) {
+	if (md_ctrl->plat_val.md_gen == 6293) {
 		u32 reg2, reg2_val;
 
 		if (reg == CLDMA_AP_L2RIMSR0)
@@ -3173,13 +3166,23 @@ static int ccci_cldma_hif_init(struct platform_device *pdev,
 {
 	struct device_node *node = NULL;
 	struct md_cd_ctrl *md_ctrl;
-	int i, idx;
+	int i, idx, ret;
+	u32 generation;
 
 	if (pdev->dev.of_node == NULL) {
 		CCCI_ERROR_LOG(-1, TAG,
 			"error: CLDMA OF node NULL\n");
 		return -1;
 	}
+
+	ret = ccci_dt_generation(pdev->dev.of_node, &generation);
+	if (ret == -EINVAL) {
+		node = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
+		ret = ccci_dt_generation(node, &generation);
+		of_node_put(node);
+	}
+	if (ret)
+		return ret;
 
 	pdev->dev.dma_mask = &s_cldma_dmamask;
 	pdev->dev.coherent_dma_mask = s_cldma_dmamask;
@@ -3198,8 +3201,7 @@ static int ccci_cldma_hif_init(struct platform_device *pdev,
 	md_ctrl->ops = &ccci_hif_cldma_ops;
 	md_ctrl->hif_id = hif_id;
 
-	of_property_read_u32(pdev->dev.of_node,
-		"mediatek,md-generation", &md_ctrl->plat_val.md_gen);
+	md_ctrl->plat_val.md_gen = generation;
 
 	of_property_read_u32(pdev->dev.of_node,
 		"mediatek,platform", &md_ctrl->cldma_platform);

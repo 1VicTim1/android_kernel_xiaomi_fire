@@ -14,6 +14,7 @@
 #include <linux/of.h>
 #include <linux/of_fdt.h>
 
+#include "ccci_dt.h"
 #include "mt-plat/mtk_ccci_common.h"
 #include "ccci_util_log.h"
 #include "ccci_util_lib_main.h"
@@ -208,7 +209,7 @@ int mtk_ccci_args_key_val_init(void)
 	}
 
 	// From dts: AP Platform
-	ret = of_property_read_u32(node, "mediatek,ap-plat-info", &dt_value);
+	ret = ccci_dt_platform(node, &dt_value);
 	if (ret < 0)
 		CCCI_UTIL_INF_MSG("Attr: [mediatek,ap-plat-info] not support\n");
 	else
@@ -217,13 +218,14 @@ int mtk_ccci_args_key_val_init(void)
 
 	// From dts: MD Generation
 	dt_value = 0;
-	ret = of_property_read_u32(node, "mediatek,md-generation", &dt_value);
+	ret = ccci_dt_generation(node, &dt_value);
 	if (ret < 0)
 		CCCI_UTIL_INF_MSG("Attr: [mediatek,md-generation] not support\n");
 	else
 		mtk_ccci_add_new_args("md_generation", (unsigned char *)&dt_value,
 					(unsigned int)sizeof(unsigned int), FROM_KERNEL);
 
+	of_node_put(node);
 	return 0;
 }
 

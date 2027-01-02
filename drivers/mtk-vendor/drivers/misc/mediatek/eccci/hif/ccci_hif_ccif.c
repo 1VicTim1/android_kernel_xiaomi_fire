@@ -34,6 +34,7 @@
 #include <linux/clk.h> /* for clk_prepare/un* */
 #include <linux/syscore_ops.h>
 
+#include "ccci_dt.h"
 #include "ccci_core.h"
 #include "ccci_modem.h"
 #include "ccci_bm.h"
@@ -2072,14 +2073,17 @@ static int ccif_hif_hw_init(struct device *dev, struct md_ccif_ctrl *ccif_ctrl)
 	}
 	/* get data from mddriver node */
 	node = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
-	of_property_read_u32(node, "mediatek,md-generation",
-		&ccif_ctrl->plat_val.md_gen);
+	ret = ccci_dt_generation(node, &ccif_ctrl->plat_val.md_gen);
+	if (ret) {
+		of_node_put(node);
+		return ret;
+	}
 
-	of_property_read_u32(node, "mediatek,ap-plat-info",
-		&ccif_ctrl->plat_val.ap_plat_info);
+	ccci_dt_platform(node, &ccif_ctrl->plat_val.ap_plat_info);
 
 	ccif_ctrl->plat_val.infra_ao_base = syscon_regmap_lookup_by_phandle(
 		node, "ccci-infracfg");
+	of_node_put(node);
 	if (IS_ERR(ccif_ctrl->plat_val.infra_ao_base)) {
 		CCCI_ERROR_LOG(-1, TAG, "No infra_ao register in dtsi\n");
 		ret = -4;
@@ -2118,7 +2122,7 @@ static int ccif_hif_hw_init(struct device *dev, struct md_ccif_ctrl *ccif_ctrl)
 	CCCI_DEBUG_LOG(-1, TAG, "ccif_irq0:%d,ccif_irq1:%d\n",
 		ccif_ctrl->ap_ccif_irq0_id, ccif_ctrl->ap_ccif_irq1_id);
 
-	ret = of_property_read_u32(node, "mediatek,sram-size",
+	ret = ccci_dt_u32(node, "mediatek,sram-size", "mediatek,sram_size",
 		&ccif_ctrl->sram_size);
 	if (ret < 0)
 		ccif_ctrl->sram_size = CCIF_SRAM_SIZE;

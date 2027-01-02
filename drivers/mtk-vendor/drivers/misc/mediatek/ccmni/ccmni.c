@@ -43,6 +43,7 @@
 #include <linux/stacktrace.h>
 #include <linux/sysctl.h>
 #include <linux/sched/clock.h>
+#include "ccci_dt.h"
 #include "ccmni.h"
 #include "ccci_debug.h"
 #include "ccci_core.h"
@@ -1269,12 +1270,12 @@ static u32 ccmni_get_capability_from_dts(void)
 
 	node = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
 	if (node) {
-		ret = of_property_read_u32(node, "mediatek,mdhif-type", &hw_type);
+		ret = ccci_dt_hif(node, &hw_type);
 		if (ret == -EINVAL) {
 			u32 gen;
 
 			/* Match the legacy fallback in modem_sys1.c. */
-			ret = of_property_read_u32(node, "mediatek,md-generation", &gen);
+			ret = ccci_dt_generation(node, &gen);
 			if (!ret && gen) {
 				hw_type = gen < 6295 ? CLDMA_DRIVER : DPMAIF_DRIVER;
 				pr_info("ccmni: MD generation %u selected HIF %#x\n",

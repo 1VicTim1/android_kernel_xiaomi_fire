@@ -23,6 +23,7 @@
 #endif
 #include <clocksource/arm_arch_timer.h>
 
+#include "ccci_dt.h"
 #include "mt-plat/mtk_ccci_common.h"
 
 #include "ccci_config.h"
@@ -1858,9 +1859,8 @@ int ccci_port_init(void)
 
 	node = of_find_compatible_node(NULL, NULL,
 		"mediatek,mddriver");
-	if (node)
-		ret = of_property_read_u32(node,
-			"mediatek,md-generation", &port_md_gen);
+	ret = ccci_dt_generation(node, &port_md_gen);
+	of_node_put(node);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(0, CHAR, "%s:get md_gen from dts fail\n",
 			__func__);

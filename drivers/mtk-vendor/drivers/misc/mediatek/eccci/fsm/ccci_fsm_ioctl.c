@@ -17,6 +17,7 @@
 #include <mt-plat/aee.h>
 #endif
 
+#include "ccci_dt.h"
 #include "ccci_auxadc.h"
 #include "ccci_fsm_internal.h"
 #include "modem_sys.h"
@@ -173,22 +174,20 @@ static int fsm_md_data_ioctl(unsigned int cmd, unsigned long arg)
 {
 	int ret = 0, retry;
 	int data = 0;
-	char buffer[64];
 	unsigned int sim_slot_cfg[4];
-	char ap_platform[5];
-	int md_gen;
-	struct device_node *node = NULL;
+	char ap_platform[5] = {};
+	u32 md_gen;
+	struct device_node *node;
 	struct ccci_per_md *per_md_data = ccci_get_per_md_data();
-
-	node = of_find_compatible_node(NULL, NULL,
-		"mediatek,mddriver");
-	of_property_read_u32(node,
-		"mediatek,md-generation", &md_gen);
 
 	switch (cmd) {
 	case CCCI_IOC_GET_MD_PROTOCOL_TYPE:
-		snprintf(buffer, sizeof(buffer), "%d", md_gen);
-		snprintf((void *)ap_platform, sizeof(ap_platform), "%d", md_gen);
+		node = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
+		ret = ccci_dt_generation(node, &md_gen);
+		of_node_put(node);
+		if (ret)
+			return ret;
+		snprintf(ap_platform, sizeof(ap_platform), "%u", md_gen);
 		if (copy_to_user((void __user *)arg,
 			ap_platform, sizeof(ap_platform))) {
 			CCCI_ERROR_LOG(0, FSM,
