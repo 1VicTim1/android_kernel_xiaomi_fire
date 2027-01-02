@@ -79,6 +79,7 @@ struct mtk_wdt_dev {
 	struct reset_controller_dev rcdev;
 	bool disable_wdt_extrst;
 	bool reset_by_toprgu;
+	bool restart_before_psci;
 	bool has_swsysrst_en;
 	const u8 *toprgu_sw_rst_tb;
 	unsigned int toprgu_sw_rst_num;
@@ -267,6 +268,7 @@ static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 {
 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
 	void __iomem *wdt_base;
+	unsigned int attempts = 0;
 	u32 reg;
 
 	wdt_base = mtk_wdt->wdt_base;
@@ -276,11 +278,17 @@ static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 	reg &= ~WDT_MODE_IRQ_EN;
 	writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
 
-	while (1) {
+	/* Keep TOPRGU first for boot mode retention. If reset has not
+	 * taken effect after 100 ms, let the next restart handler run.
+	 * Other SoCs use the watchdog as their last resort.
+	 */
+	do {
 		writel(WDT_SWRST_KEY, wdt_base + WDT_SWRST);
 		mdelay(5);
-	}
+	} while (!mtk_wdt->restart_before_psci || ++attempts < 20);
 
+	pr_emerg("mtk-wdt: TOPRGU reset timed out, trying next restart handler\n");
+	/* Nonzero maps to NOTIFY_BAD and would prevent PSCI fallback. */
 	return 0;
 }
 
@@ -521,10 +529,10 @@ static int mtk_wdt_probe(struct platform_device *pdev)
 	watchdog_init_timeout(&mtk_wdt->wdt_dev, timeout, dev);
 	watchdog_set_nowayout(&mtk_wdt->wdt_dev, nowayout);
 	wdt_data = of_device_get_match_data(dev);
+	mtk_wdt->restart_before_psci = wdt_data && wdt_data->restart_before_psci;
 	/* PSCI registers its restart handler at priority 129 */
 	watchdog_set_restart_priority(&mtk_wdt->wdt_dev,
-				      wdt_data && wdt_data->restart_before_psci ?
-				      192 : 128);
+				      mtk_wdt->restart_before_psci ? 192 : 128);
 
 	watchdog_set_drvdata(&mtk_wdt->wdt_dev, mtk_wdt);
 
