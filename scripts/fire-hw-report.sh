@@ -43,8 +43,23 @@ done
 if [ -r /proc/cmdline ]; then
     tr ' ' '\n' </proc/cmdline | grep '^swiotlb=' || echo 'No explicit swiotlb option'
 fi
+echo "Device $(getprop ro.product.device), uptime $(cat /proc/uptime)"
+echo 'Thermal zones and cumulative CPU counters (compare two snapshots)'
+for zone in /sys/class/thermal/thermal_zone*; do
+    [ -r "$zone/temp" ] && [ -r "$zone/type" ] || continue
+    echo "$zone $(cat "$zone/type")=$(cat "$zone/temp")"
+done
+grep '^cpu' /proc/stat
+for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+    [ -r "$policy/stats/time_in_state" ] || continue
+    echo "$policy frequency and ticks"
+    cat "$policy/stats/time_in_state"
+done
 echo 'Boot, firmware RNG and power'
 for path in /sys/class/misc/hw_random/rng_current /sys/class/misc/hw_random/rng_quality \
+            /sys/touchpanel/double_tap /sys/touchpanel/wake_status \
+            /sys/class/power_supply/battery/temp /sys/class/power_supply/usb/voltage_now \
+            /sys/class/power_supply/usb/current_max /sys/class/power_supply/usb/voltage_max \
             /sys/class/power_supply/usb/online /sys/class/power_supply/usb/usb_type \
             /sys/class/power_supply/battery/current_now /sys/class/power_supply/battery/charge_counter \
             /sys/class/power_supply/battery/voltage_now /sys/class/power_supply/battery/status \
