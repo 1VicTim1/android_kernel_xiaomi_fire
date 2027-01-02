@@ -496,20 +496,19 @@ struct ccif_boot_packet {
 static DEFINE_SPINLOCK(ccif_boot_lock);
 static struct ccif_boot_packet ccif_boot_tail[4][2];
 
-/* Capture transport metadata before ownership passes to the receiving port.
- * One ring spans all three paths so a quiet RPC channel remains visible
- * during an FS burst. Do not retain filenames, arguments or response data.
- */
+/* Keep transport metadata and numeric SIM/DT replies only. */
 #define FIRE_TRACE_NR 512
 struct fire_request {
 	u64 us;
-	u32 id, len;
+	u32 id, len, rpc_value;
 	int result;
+	s32 rpc_status;
 	u16 seq, op;
 	s16 slot, mask;
-	u8 path, queue;
+	u8 path, queue, rpc_args;
 };
 
+#define FIRE_CCIF_SAMPLES 16
 static const char * const fire_paths[] = {
 	"fs-rx", "fs-tx", "rpc-rx", "rpc-tx", "ctl-rx", "ctl-tx"
 };
@@ -547,7 +546,8 @@ static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
 	struct fire_request *req;
 	unsigned int path;
 	int mask = -1;
-	u32 id, op = 0;
+	u32 id, op = 0, rpc_args = 0, rpc_value = 0;
+	s32 rpc_status = 0;
 	const u8 *p = skb->data + sizeof(*hdr);
 
 	if (!READ_ONCE(fire_recording) || skb_headlen(skb) < sizeof(*hdr))
@@ -589,6 +589,21 @@ static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
 		    skb_headlen(skb) >= sizeof(*hdr) + 13 &&
 		    get_unaligned_le32(p + 4) == 1 && get_unaligned_le32(p + 8))
 			mask = p[12] & 0x33;
+		/* port_rpc.c returns status then EINT value or DTSI retValue.
+		 * A missing DT property can have status 0 and value 0x0f0f0f0f.
+		 */
+		if (path == 3 && (word == 0xffff4005 || word == 0xffff400e) &&
+		    skb_headlen(skb) >= sizeof(*hdr) + 24 &&
+		    get_unaligned_le32(p + 4) == 2 && get_unaligned_le32(p + 8) == 4) {
+			u32 size = get_unaligned_le32(p + 16);
+
+			if ((size == 4 || (op == 0x400e && size == 68)) &&
+			    skb_headlen(skb) >= sizeof(*hdr) + 20 + size) {
+				rpc_args = 2;
+				rpc_status = get_unaligned_le32(p + 12);
+				rpc_value = get_unaligned_le32(p + 20);
+			}
+		}
 	}
 
 	guard(spinlock_irqsave)(&ccif_boot_lock);
@@ -600,6 +615,7 @@ static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
 		.us = ktime_to_us(ktime_get()) - fire_trace.start_us,
 		.id = id, .len = skb->len, .result = -EINPROGRESS,
 		.seq = hdr->seq_num, .op = op, .mask = mask,
+		.rpc_args = rpc_args, .rpc_status = rpc_status, .rpc_value = rpc_value,
 		.slot = path < 4 && hdr->reserved < 256 ? (int)hdr->reserved : -1,
 		.path = path, .queue = queue,
 	};
@@ -635,14 +651,18 @@ static int fire_requests_show(struct seq_file *m, void *unused)
 	seq_printf(m, "first HS1 start_us=%llu outcome=%s total=%u overwritten=%u\n",
 		   snapshot->start_us, snapshot->outcome ?:
 		   (snapshot->start_us ? "waiting" : "no HS1"), snapshot->count, first);
-	seq_puts(m, "id +us path q seq slot op_hex mask_hex bytes rc\n");
+	seq_puts(m, "id +us path q seq slot op_hex mask_hex bytes rc rpc_status rpc_value_hex\n");
 	for (i = first; i < snapshot->count; i++) {
 		const struct fire_request *req = &snapshot->req[i % FIRE_TRACE_NR];
 
-		seq_printf(m, "%u %llu %s %u %u %d %04x %02x %u %d\n",
+		seq_printf(m, "%u %llu %s %u %u %d %04x %02x %u %d",
 			   req->id, req->us, fire_paths[req->path], req->queue,
 			   req->seq, req->slot, req->op, (u8)req->mask,
 			   req->len, req->result);
+		if (req->rpc_args)
+			seq_printf(m, " %d %08x\n", req->rpc_status, req->rpc_value);
+		else
+			seq_puts(m, " - -\n");
 	}
 	kvfree(snapshot);
 	return 0;
@@ -1129,7 +1149,8 @@ struct fire_ccif_sample {
 	} q[ARRAY_SIZE(boot_queues)];
 };
 
-static struct fire_ccif_sample fire_last;
+static struct fire_ccif_sample fire_last, fire_early[FIRE_CCIF_SAMPLES];
+static u32 fire_detail_count;
 
 static ssize_t ccif_boot_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -1155,6 +1176,38 @@ static ssize_t ccif_boot_show(struct device *dev, struct device_attribute *attr,
 	return len;
 }
 static DEVICE_ATTR_RO(ccif_boot);
+
+static int fire_md1_details_show(struct seq_file *m, void *unused)
+{
+	struct fire_ccif_sample *samples;
+	u32 count, first, i, j;
+
+	samples = kmalloc_array(FIRE_CCIF_SAMPLES + 1, sizeof(*samples), GFP_KERNEL);
+	if (!samples)
+		return -ENOMEM;
+	scoped_guard(spinlock_irqsave, &ccif_boot_lock) {
+		count = fire_detail_count;
+		first = min_t(u32, count, FIRE_CCIF_SAMPLES);
+		memcpy(samples, fire_early, first * sizeof(*samples));
+		samples[first] = fire_last;
+	}
+	seq_printf(m, "first HS2 queue samples=%u\n", count);
+	for (i = 0; i < first + (count > first); i++) {
+		const struct fire_ccif_sample *s = &samples[i];
+
+		seq_printf(m, "sample=%u ms=%u accessible=%d busy=%x rch=%x "
+			   "ctl=%lu/%lu rpc=%lu/%lu fs=%lu/%lu\n",
+			   i < first ? i + 1 : count, s->ms, s->accessible, s->busy,
+			   s->rch, s->ctl_rx, s->ctl_tx, s->rpc_rx, s->rpc_tx,
+			   s->fs_rx, s->fs_tx);
+		for (j = 0; j < ARRAY_SIZE(boot_queues); j++)
+			seq_printf(m, "q%u RX=%u/%u TX=%u/%u irq=%llu\n",
+				   boot_queues[j], s->q[j].rd, s->q[j].wr,
+				   s->q[j].tx_rd, s->q[j].tx_wr, s->q[j].irq);
+	}
+	kfree(samples);
+	return 0;
+}
 
 void ccif_check_hs2(unsigned int elapsed_ms)
 {
@@ -1200,8 +1253,12 @@ void ccif_check_hs2(unsigned int elapsed_ms)
 			queue_work(q->worker, &q->qwork);
 	}
 	scoped_guard(spinlock_irqsave, &ccif_boot_lock) {
-		if (fire_recording)
+		if (fire_recording) {
 			fire_last = snap;
+			if (fire_detail_count < FIRE_CCIF_SAMPLES)
+				fire_early[fire_detail_count] = snap;
+			fire_detail_count++;
+		}
 	}
 	if (elapsed_ms < log_after)
 		return;
@@ -2314,12 +2371,16 @@ static int __init ccci_hif_ccif_init(void)
 	}
 	if (!proc_create_single("fire_md1_requests", 0400, NULL, fire_requests_show))
 		pr_warn("ccci: cannot create MD1 request trace\n");
+	if (!proc_create_single("fire_md1_details", 0400, NULL,
+				fire_md1_details_show))
+		pr_warn("ccci: cannot create MD1 queue detail trace\n");
 	return 0;
 }
 
 static void __exit ccci_hif_ccif_exit(void)
 {
 	remove_proc_entry("fire_md1_requests", NULL);
+	remove_proc_entry("fire_md1_details", NULL);
 }
 
 module_init(ccci_hif_ccif_init);

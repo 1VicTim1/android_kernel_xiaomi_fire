@@ -538,7 +538,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md, bool isr_skip_dump)
 }
 
 static DEFINE_MUTEX(fire_sample_lock);
-static char fire_first_boot[2048];
+static char fire_first_boot[PAGE_SIZE];
 static size_t fire_used;
 static bool fire_complete;
 
@@ -1979,10 +1979,11 @@ static void md1_watch_start(void)
 void md1_log_boot_voltage(const char *stage, bool final)
 {
 	int i, active_uv = -ENODATA, enabled = -ENODATA, target_uv = -ENODATA;
-	int spm;
+	int spm, asleep;
 	s64 us = ktime_to_us(ktime_get());
 
 	spm = fire_spm_field(FIRE_SPM_DVS_LEVEL, GENMASK(23, 16));
+	asleep = fire_md1_sleep_state();
 
 	for (i = 0; i < ARRAY_SIZE(md_reg_table); i++) {
 		struct regulator *reg = md_reg_table[i].reg_ref;
@@ -2014,8 +2015,8 @@ void md1_log_boot_voltage(const char *stage, bool final)
 		return;
 	fire_used += scnprintf(fire_first_boot + fire_used,
 			       sizeof(fire_first_boot) - fire_used,
-			       "%lld %s active_uV=%d programmed_uV=%d enabled=%d spm_level=%d\n",
-			       us, stage, active_uv, target_uv, enabled, spm);
+			       "%lld %s active_uV=%d programmed_uV=%d enabled=%d spm_level=%d asleep=%d\n",
+			       us, stage, active_uv, target_uv, enabled, spm, asleep);
 	fire_complete = final;
 }
 

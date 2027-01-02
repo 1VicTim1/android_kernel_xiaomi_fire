@@ -3,7 +3,11 @@
 # Read-only. Run from an authorized adb host just after boot.
 set -eu
 adb wait-for-device
-adb shell sh <<'ANDROID'
+shell=(sh)
+if [[ ${FIRE_ROOT:-0} == 1 ]]; then
+    shell=(su -c sh)
+fi
+adb shell "${shell[@]}" <<'ANDROID'
 echo "kernel=$(uname -r) slot=$(getprop ro.boot.slot_suffix) uptime=$(cut -d' ' -f1 /proc/uptime)"
 pattern='fire-auxadc:|CCISM|fire-md1:|SPM MD1 clock|MD1 clock request|MT6768 MD1 SPM|md source (request|requeset|release|ack|settle) fail|spmfw init|DRAM type=|dram step|dvfsrc.*(init:|start:|unrecognized|bootloader)|MD1 boot|md-vmodem|md_state change|HS1|HS2|send runtime data|CCIF_CLK_RELEASE|early exception detected|TX:ERR rbf write'
 echo '== First MD1 boot, current kernel =='
@@ -23,6 +27,12 @@ if [ -r /proc/fire_md1_requests ]; then
 else
     echo 'Trace unavailable. Requires a kernel with the trace and a permitted root shell.'
 fi
+echo '== First HS2 queue details =='
+if [ -r /proc/fire_md1_details ]; then
+    cat /proc/fire_md1_details
+else
+    echo 'Queue detail trace unavailable. Requires a kernel with the detail trace and a permitted root shell.'
+fi
 echo '== Current boot only =='
 if dmesg >/dev/null 2>&1; then
     dmesg | grep -iE "$pattern" || echo 'No matching dmesg records'
@@ -35,6 +45,37 @@ for name in dram_type freq_step; do
     f=/proc/device-tree/dramc@1022a000/$name
     if [ -r "$f" ]; then echo "$name=$(od -An -tx1 "$f")"; else echo "$name unavailable"; fi
 done
+dt_root=/sys/firmware/devicetree/base
+[ -d "$dt_root" ] || dt_root=/proc/device-tree
+# Follow the /proc/device-tree symlink and compare relative paths only.
+(
+    cd "$dt_root" || exit 1
+    find . -type d 2>/dev/null | while IFS= read -r node; do
+        case "$node" in
+            ./reserved-memory/*) props="reg size alignment alloc-ranges no-map reusable" ;;
+            */MD1-SIM*-HOT-PLUG-EINT*|*/MD1_SIM*_HOT_PLUG_EINT*)
+                props="interrupts debounce sockettype dedicated src-pin src_pin status" ;;
+            */md_attr_node*|*/md-attr-node*) props=attributes ;;
+            */*ccci*|*/*ccif*|*/*dvfsrc*|*/*vmodem*|*/*md1*|*/*mdauxadc*)
+                props="status reg interrupts md-vmodem-supply dvfsrc-vcore-supply io-channels regulator-min-microvolt regulator-max-microvolt" ;;
+            *) continue ;;
+        esac
+        echo "dt-node:${node#./}"
+        if [ "$props" = attributes ]; then
+            for f in "$node"/*; do
+                [ -f "$f" ] && [ -r "$f" ] || continue
+                [ "$(wc -c < "$f")" = 4 ] || continue
+                echo "dt:${f#./}=$(od -An -tx1 "$f" | tr -d '[:space:]')"
+            done
+        else
+            for prop in $props; do
+                f=$node/$prop
+                [ -r "$f" ] || continue
+                echo "dt:${f#./}=$(od -An -v -tx1 "$f" | tr -d '[:space:]')"
+            done
+        fi
+    done
+) | LC_ALL=C sort
 for f in /sys/module/*/parameters/spmfw_idx /sys/bus/platform/devices/*/dram_level; do
     if [ -r "$f" ]; then echo "$f=$(cat "$f")"; fi
 done

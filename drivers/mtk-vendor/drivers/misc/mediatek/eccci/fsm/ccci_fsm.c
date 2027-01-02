@@ -1459,7 +1459,7 @@ struct md1_hs1_sample {
 
 static void md1_sample_early(struct work_struct *work)
 {
-	static const unsigned int deadlines_ms[] = { 5, 10, 20, 50, 100 };
+	static const unsigned int deadlines_ms[] = { 5, 10, 20, 50, 100, 350, 400, 425, 450 };
 	struct md1_hs1_sample *sample = container_of(work, struct md1_hs1_sample, work);
 	unsigned int i;
 	char stage[48];
@@ -1571,10 +1571,19 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	failure = "HS1 timeout";
 	count = 0;
 	while (count < BOOT_TIMEOUT/EVENT_POLL_INTEVAL && !needforcestop) {
-		spin_lock_irqsave(&ctl->event_lock, flags);
-		if (!list_empty(&ctl->event_queue)) {
-			event = list_first_entry(&ctl->event_queue,
-						struct ccci_fsm_event, entry);
+		/* Take ownership before running callbacks and preparing runtime
+		 * data. Leave exception events queued for the EE handler.
+		 */
+		scoped_guard(spinlock_irqsave, &ctl->event_lock) {
+			event = list_first_entry_or_null(&ctl->event_queue,
+							struct ccci_fsm_event, entry);
+			if (event && (event->event_id == CCCI_EVENT_HS1 ||
+				      event->event_id == CCCI_EVENT_HS2))
+				list_del(&event->entry);
+			else
+				event = NULL;
+		}
+		if (event) {
 			if (event->event_id == CCCI_EVENT_HS1) {
 				hs1_got = 1;
 				ccif_hs2_begin();
@@ -1587,8 +1596,7 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 									   event->length);
 				CCCI_NORMAL_LOG(0, FSM, "HS1 length=%u prepare=%d\n",
 						event->length, ret);
-				fsm_finish_event(ctl, event);
-				spin_unlock_irqrestore(&ctl->event_lock, flags);
+				kfree(event);
 				failure = "HS1 prepare failed";
 				if (ret)
 					goto fail;
@@ -1605,17 +1613,15 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 				md1_sample_start(hs1_sent);
 				sample = 0;
 				next_check = 100;
-				spin_lock_irqsave(&ctl->event_lock, flags);
 			} else if (event->event_id == CCCI_EVENT_HS2) {
 				/* A stale HS2 must not complete a new start before HS1. */
 				if (!fsm_broadcast_state(ctl, READY)) {
 					hs2_got = 1;
 					hs2_done = 1;
 				}
-				fsm_finish_event(ctl, event);
+				kfree(event);
 			}
 		}
-		spin_unlock_irqrestore(&ctl->event_lock, flags);
 		if (fsm_check_for_ee(ctl, 0)) {
 			CCCI_ERROR_LOG(0, FSM, "early exception detected\n");
 			goto abort_start;
