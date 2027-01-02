@@ -21,6 +21,10 @@ typedef uint32_t u32, __le32;
 #define IS_ERR(x) (!(x))
 #define PTR_ERR(x) (-517)
 #define dev_err_probe(d,r,...) (r)
+#define WRITE_ONCE(x,v) ((x)=(v))
+#define smp_store_release(p,v) (*(p)=(v))
+#define guard(x) (void)
+static int md_adc_lock;
 #define pr_info(...)
 struct device {int dummy;};
 struct nvmem_device {int dummy;} nv;
@@ -62,6 +66,9 @@ static int iio_read_channel_raw(struct iio_channel *c,int *out) {
 """
 code += md[md.index("static int ccci_get_adc_info"):md.index("int ccci_get_adc_num")]
 code += r"""
+"""
+code += md[md.index("static int ccci_ensure_adc"):md.index("int ccci_prepare_md_adc")]
+code += r"""
 int main(void) {
     defer=1;
     assert(mt6577_auxadc_load_trim(NULL,&chip)==-517 && !puts_count);
@@ -93,6 +100,12 @@ int main(void) {
     assert(ccci_get_adc_info(NULL)==-EINVAL && !delays);
     sample=-ETIMEDOUT;
     assert(ccci_get_adc_info(NULL)==-ETIMEDOUT && delays==2 && adc_val==1024);
+    adc_val=adc_mV=-1;
+    assert(ccci_ensure_adc(NULL)==-ETIMEDOUT && adc_mV==-1);
+    sample=274;
+    assert(!ccci_ensure_adc(NULL) && adc_mV==100);
+    sample=0;
+    assert(!ccci_ensure_adc(NULL) && adc_val==274 && adc_mV==100);
 }
 """
 with tempfile.TemporaryDirectory() as tmp:

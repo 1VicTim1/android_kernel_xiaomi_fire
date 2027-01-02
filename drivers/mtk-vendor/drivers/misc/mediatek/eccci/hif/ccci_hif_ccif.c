@@ -503,9 +503,10 @@ struct fire_detail {
 	u32 value;
 	s32 status;
 	u8 kind, index, type, argc;
+	u16 valid, high;
 };
 
-enum { FIRE_EINT, FIRE_DTSI, FIRE_FS_HEADER, FIRE_UNKNOWN };
+enum { FIRE_EINT, FIRE_DTSI, FIRE_FS_HEADER, FIRE_RF, FIRE_UNKNOWN };
 
 struct fire_request {
 	u64 us;
@@ -548,6 +549,37 @@ void ccif_hs2_end(const char *outcome)
 		return;
 	WRITE_ONCE(fire_recording, false);
 	fire_trace.outcome = outcome;
+}
+
+/* GET_GPIO_ADC replies contain two equally sized arrays of u32
+ * (pin numbers, then levels), followed by channel and measurement sum.
+ * Keep masks by RPC array index. Unfilled slots contain 0x0f0f0f0f.
+ */
+static void fire_decode_rf(struct fire_detail *d, const u8 *p, unsigned int len)
+{
+	u32 size, pins, i, level;
+
+	if (len < 20 || get_unaligned_le32(p + 4) != 2 ||
+	    get_unaligned_le32(p + 8) != 4 || get_unaligned_le32(p + 12))
+		return;
+	size = get_unaligned_le32(p + 16);
+	if (size > len - 20 || (size != 32 && size != 56 && size != 88))
+		return;
+	pins = (size - 8) / 8;
+	p += 20;
+	d->kind = FIRE_RF;
+	d->valid = d->high = 0;
+	for (i = 0; i < pins; i++) {
+		level = get_unaligned_le32(p + 4 * (pins + i));
+		if (level <= 1) {
+			d->valid |= BIT(i);
+			if (level)
+				d->high |= BIT(i);
+		}
+	}
+	d->index = pins;
+	d->status = get_unaligned_le32(p + size - 8);
+	d->value = get_unaligned_le32(p + size - 4);
 }
 
 /* Length-prefixed RPC arguments are padded to four bytes. Only inspect
@@ -656,6 +688,8 @@ static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
 		if ((path == 1 && word == 0xffff1022) ||
 		    (path == 2 && (word == 0x4005 || word == 0x400e)))
 			fire_decode(&detail, p, skb_headlen(skb) - sizeof(*hdr), path, word);
+		if (path == 3 && word == 0xffff4009)
+			fire_decode_rf(&detail, p, skb_headlen(skb) - sizeof(*hdr));
 		/* FS continuation packets may not start with an opcode. */
 		if ((word >> 16) == 0 || (word >> 16) == 0xffff)
 			op = word & 0xffff;
@@ -740,6 +774,11 @@ static int fire_requests_show(struct seq_file *m, void *unused)
 		else
 			seq_puts(m, " - -");
 		switch (req->detail.kind) {
+		case FIRE_RF:
+			seq_printf(m, " slots=%u,gpio_valid=%03x,gpio_high=%03x,adc_ch=%d,adc_sum=%u",
+				   req->detail.index, req->detail.valid, req->detail.high,
+				   req->detail.status, req->detail.value);
+			break;
 		case FIRE_EINT:
 			seq_printf(m, " sim=%u,attr=%u", req->detail.index, req->detail.value);
 			break;

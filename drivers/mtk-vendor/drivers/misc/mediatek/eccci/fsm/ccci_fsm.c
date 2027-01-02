@@ -1554,6 +1554,9 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	}
 	spin_unlock_irqrestore(&ctl->event_lock, flags);
 	/* 3. action and poll event queue */
+	ret = ccci_prepare_md_adc();
+	if (ret)
+		CCCI_ERROR_LOG(0, FSM, "MD1 boot ADC unavailable: %d\n", ret);
 	ret = ccci_md_pre_start();
 	if (ret)
 		CCCI_ERROR_LOG(0, FSM, "MD1 boot VCORE request failed: %d\n", ret);

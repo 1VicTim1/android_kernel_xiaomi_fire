@@ -10,9 +10,11 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/iio/consumer.h>
 #include <linux/iio/iio.h>
 
+#include "ccci_auxadc.h"
 #include "ccci_config.h"
 #include "ccci_common_config.h"
 #include "ccci_core.h"
@@ -20,7 +22,7 @@
 
 #define TAG "ccci_adc"
 
-static struct device *md_adc_pdev;
+static DEFINE_MUTEX(md_adc_lock);
 static int adc_num;
 static int adc_val = -1;
 static int adc_mV = -1;
@@ -64,9 +66,9 @@ static int ccci_get_adc_info(struct device *dev)
 	iio_channel_release(md_channel);
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "MD ADC sample failed\n");
-	adc_num = num;
-	adc_val = val;
-	adc_mV = val * 1500 / 4096;
+	WRITE_ONCE(adc_num, num);
+	WRITE_ONCE(adc_val, val);
+	smp_store_release(&adc_mV, val * 1500 / 4096);
 
 	pr_info("fire-auxadc: md_ch = %d, raw_val = %d[%dmV]\n",
 		adc_num, adc_val, adc_mV);
@@ -75,32 +77,63 @@ static int ccci_get_adc_info(struct device *dev)
 
 int ccci_get_adc_num(void)
 {
-	return adc_num;
+	return READ_ONCE(adc_num);
 }
 EXPORT_SYMBOL(ccci_get_adc_num);
 
 int ccci_get_adc_val(void)
 {
-	return adc_val;
+	return READ_ONCE(adc_val);
 }
 EXPORT_SYMBOL(ccci_get_adc_val);
 
 int ccci_get_adc_mV(void)
 {
-	return adc_mV;
+	return smp_load_acquire(&adc_mV);
 }
 EXPORT_SYMBOL(ccci_get_adc_mV);
+
+/* The built-in MD can start after a failed or deferred ADC probe.
+ * Publish one sample for both BOOT_INFO and subsequent RF requests.
+ */
+static int ccci_ensure_adc(struct device *dev)
+{
+	guard(mutex)(&md_adc_lock);
+	if (adc_val >= 0)
+		return 0;
+	return ccci_get_adc_info(dev);
+}
+
+int ccci_prepare_md_adc(void)
+{
+	struct device_node *node;
+	struct platform_device *pdev;
+	int ret;
+
+	if (smp_load_acquire(&adc_mV) >= 0)
+		return 0;
+	node = of_find_compatible_node(NULL, NULL, "mediatek,md_auxadc");
+	if (!node)
+		return -ENODEV;
+	pdev = of_find_device_by_node(node);
+	of_node_put(node);
+	if (!pdev)
+		return -ENODEV;
+	ret = ccci_ensure_adc(&pdev->dev);
+	put_device(&pdev->dev);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(ccci_prepare_md_adc);
 
 int get_auxadc_probe(struct platform_device *pdev)
 {
 	int ret;
 
-	ret = ccci_get_adc_info(&pdev->dev);
+	ret = ccci_ensure_adc(&pdev->dev);
 	if (ret < 0) {
 		CCCI_ERROR_LOG(-1, TAG, "ccci get adc info fail");
 		return ret;
 	}
-	md_adc_pdev = &pdev->dev;
 	return 0;
 }
 

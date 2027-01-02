@@ -58,6 +58,16 @@ code += section(hdr, 'struct gpio_item {', 'extern int IMM_get_adc_channel_num')
 code += section(src, 'static struct gpio_item gpio_mapping_table', 'static int get_md_adc_val')
 code += section(src, 'static char *md_gpio_name_convert', 'static int get_dram_type_clk')
 code += section(src, 'static void ccci_rpc_get_gpio_adc(', 'int ccci_rpc_remap_queue')
+ccif = (port.parent / 'hif/ccci_hif_ccif.c').read_text()
+code += r'''
+typedef int32_t s32;
+#define BIT(n) (1U << (n))
+static u32 get_unaligned_le32(const u8 *p) {
+    return p[0] | p[1]<<8 | p[2]<<16 | (u32)p[3]<<24;
+}
+'''
+code += section(ccif, 'struct fire_detail {', 'struct fire_request {')
+code += section(ccif, 'static void fire_decode_rf(', '/* Length-prefixed RPC arguments')
 for suffix in ('', '_v2'):
     code += r"""
 static void testSUFFIX(void) {
@@ -78,6 +88,21 @@ static void testSUFFIX(void) {
     assert(last==base+47 && out.gpioPinNum[0]==47);
     assert(get_md_gpio_val(157)==1 && last==base+157);
     assert(get_md_gpio_val(99)==FS_FUNC_FAIL && last==base+157);
+    memset(&out, 0x0f, sizeof(out));
+    in.reqMask |= RPC_REQ_ADC_PIN | RPC_REQ_ADC_VALUE;
+    in.adcChMeasCount=3;
+    ccci_rpc_get_gpio_adcSUFFIX(&in,&out);
+    out.gpioPinValue[1]=0;
+    u8 packet[20+sizeof(out)] = {[4]=2,[8]=4,[16]=sizeof(out)};
+    memcpy(packet+20,&out,sizeof(out));
+    struct fire_detail d = {.kind=FIRE_UNKNOWN};
+    for (unsigned len=0;len<sizeof(packet);len++) {
+        fire_decode_rf(&d,packet,len);
+        assert(d.kind==FIRE_UNKNOWN);
+    }
+    fire_decode_rf(&d,packet,sizeof(packet));
+    assert(d.kind==FIRE_RF && d.index==ARRAY_SIZE(out.gpioPinValue));
+    assert(d.high==1 && d.valid==3 && d.status==2 && d.value==300);
 }
 """.replace('SUFFIX', suffix)
 code += 'int main(void) {for(base=0;base<=1024;base+=512){test();test_v2();}}'
@@ -86,4 +111,4 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['cc', '-Werror', '-x', 'c', '-', '-o', exe],
                    input=code, text=True, check=True)
     subprocess.run([exe], check=True)
-print('PASS: MD GPIO V1/V2, named and numeric pins, bases 0/512/1024')
+print('PASS: MD GPIO V1/V2, RF replies, truncated packets, named and numeric pins, bases 0/512/1024')
