@@ -185,6 +185,5 @@ struct fire_vmodem_boot {
 void fire_vmodem_boot_begin(struct fire_vmodem_boot *boot, unsigned int profile);
 void fire_vmodem_boot_refresh(struct fire_vmodem_boot *boot);
 void fire_vmodem_boot_end(struct fire_vmodem_boot *boot);
-void md1_log_boot_voltage(const char *stage, bool final);
 u32 get_expected_boot_status_val(void);
 #endif				/* __MD_SYS1_PLATFORM_H__ */

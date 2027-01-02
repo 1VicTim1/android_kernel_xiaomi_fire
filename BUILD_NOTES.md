@@ -1128,47 +1128,24 @@ last observed movement between valid samples (zero if unseen), not an
 acknowledgement of the operation. Compare both reports through READY,
 radio service startup, network registration and data.
 
-## Fire MD1 startup profiles
+## Fire MD1 startup
 
-Build with the usual Fire device config. To allow Magisk to select a
-saved profile before the first MD1 start, add this line once to the
-Fire BoardConfig after the existing BOARD_KERNEL_CMDLINE assignment.
+Fire now starts MD1 with profile 31 by default. It combines the VMODEM
+startup hold, XO_CEL, INFRA AES and modem temperature clocks, an SPM
+source clock request during the handshake, and the external RTC crystal
+assumption. AA1 reached HS2 READY with this profile after an in-place
+modem restart, with SIM and mobile data working. A cold boot still
+needs verification. The default does not require Magisk or an extra
+kernel command-line argument.
 
-    BOARD_KERNEL_CMDLINE += ccci_md_all.fire_md_wait_profile=1
+For a baseline boot, use ccci_md_all.fire_md_profile=0. On a rooted
+phone, scripts/fire-md-profile.sh can change the next profile and ask
+the vendor service to restart MD1. The mask is the sum of 1 VMODEM,
+2 XO_CEL, 4 INFRA clocks, 8 SPM, and 16 RTC. An existing Magisk profile
+hook can still override the default if it writes a different profile
+before modem startup.
 
-The modem waits up to eight seconds for a profile on its first start
-with that flag. Without it, a Magisk hook that runs after MD1 starts
-will configure the next modem restart. Keep the existing NV partitions.
-
-From an authorized ADB host with root access:
-
-    bash scripts/fire-md-profile.sh show
-    bash scripts/fire-md-profile.sh set 31
-    bash scripts/fire-md-profile.sh reset
-
-The vendor modem service handles the reset request. Check dmesg for a
-new "start profile=" line to confirm it actually restarted. For a cold
-boot, run "save 31" before rebooting. This installs a Magisk
-post-fs-data script and writes the selection to /data/adb/fire-md-profile.
-Use "save 0" to return to the baseline on the next boot. On the same
-boot, "set" changes the next MD1 start without overwriting the saved value.
-
-The mask is the sum of the desired switches.
-
-  * 0 baseline
-  * 1 bounded MT6358 VMODEM selector test with the existing 750 mV DT vote
-  * 2 cellular oscillator output XO_CEL
-  * 4 INFRA AES and modem temperature clocks
-  * 8 temporary SPM source clock request during the handshake
-  * 16 report the modemfixed external 32 kHz crystal assumption
-  * 31 all five changes
-
-The legacy fire_vmodem_hs2 flag still enables the VMODEM experiment.
-Leave it disabled when comparing masks. The current regulator already
-writes ELR0 and reads DBG0, and the FSM already holds VCORE through HS2.
-The profile does not select SCP firmware or change the RF RPC ABI.
-
-Collect a fresh report with bash scripts/fire-hs2-pair.sh --root after
-each attempt. Its sysfs and proc snapshots describe the first boot.
-Use dmesg's latest start profile, voltage samples and outcome after an
-in-place reset. Compare against a baseline boot on the same handset.
+The earlier FS/RPC packet trace, CCIF snapshots and VMODEM tracepoint
+have been removed. Older sections describe historical captures. The startup profile and HS1/HS2 result remain in
+dmesg, along with errors and the vendor exception handling. CCIF boot
+queue recovery and ramoops stay active.

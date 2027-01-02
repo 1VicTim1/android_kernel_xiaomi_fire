@@ -33,7 +33,7 @@ struct md_wdt_record md_wdt_rec;
 static int needforcestop;
 static int hs2_done;
 
-static unsigned int fire_md_profile;
+static unsigned int fire_md_profile = FIRE_MD_PROFILE_MASK;
 static bool fire_md_wait_profile;
 static DECLARE_COMPLETION(fire_md_profile_ready);
 
@@ -940,41 +940,6 @@ static void *ccci_md_get_time_info(struct ccci_runtime_feature *rt_feature,
 	return rt_element;
 }
 
-static void fire_md1_log_layout(struct ccci_modem *md)
-{
-	static const struct {
-		enum SMEM_USER_ID id;
-		const char *name;
-	} regions[] = {
-		{ SMEM_USER_RAW_RUNTIME_DATA, "runtime" },
-		{ SMEM_USER_CCISM_MCU, "ccif" },
-		{ SMEM_USER_CCISM_MCU_EXP, "ccif-exception" },
-		{ SMEM_USER_CCISM_SCP, "scp" },
-		{ SMEM_USER_RAW_AMMS_POS, "amms-pos" },
-		{ SMEM_USER_MD_DRDI, "drdi" },
-	};
-	const struct ccci_mem_layout *layout = &md->mem_layout;
-	const struct ccci_smem_region *region;
-	unsigned int i;
-
-	pr_info("fire-md1: HS1 memory noncache=%pa/%#x cache=%pa/%#x multi_mpu=%u runtime=%u\n",
-		&layout->md_bank4_noncacheable_total.base_md_view_phy,
-		layout->md_bank4_noncacheable_total.size,
-		&layout->md_bank4_cacheable_total.base_md_view_phy,
-		layout->md_bank4_cacheable_total.size,
-		md->multi_md_mpu_support, md->runtime_version);
-
-	for (i = 0; i < ARRAY_SIZE(regions); i++) {
-		region = ccci_md_get_smem_by_user_id(regions[i].id);
-		if (region)
-			pr_info("fire-md1: HS1 smem %s md=%pa offset=%#x size=%#x mapped=%u\n",
-				regions[i].name, &region->base_md_view_phy,
-				region->offset, region->size, !!region->base_ap_view_vir);
-		else
-			pr_info("fire-md1: HS1 smem %s absent\n", regions[i].name);
-	}
-}
-
 static int ccci_md_prepare_runtime_data(unsigned char *data, int length,
 					unsigned int profile)
 {
@@ -1099,10 +1064,6 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length,
 				boot_info.booting_start_id =
 					get_booting_start_id(md);
 				adc_val = ccci_get_adc_mV();
-				if (ccci_get_ap_plat() == 6768)
-					pr_info("fire-md1: HS1 board ADC channel=%d raw=%d mv=%d phone=%u\n",
-						ccci_get_adc_num(), ccci_get_adc_val(),
-						adc_val, adc_val >= 100);
 				/* 0V ~ 0.1V is EVB */
 				if (adc_val >= 100) {
 					CCCI_BOOTUP_LOG(0, FSM,
@@ -1500,13 +1461,8 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length,
 	if (rt_data.error)
 		return rt_data.error;
 	total_len = rt_data.used;
-	if (ccci_get_ap_plat() == 6768)
-		fire_md1_log_layout(md);
 	CCCI_NORMAL_LOG(0, FSM, "HS1 runtime ready: %u bytes, region %u bytes\n",
 			total_len, rt_data_region->size);
-	CCCI_BOOTUP_DUMP_LOG(0, FSM, "AP runtime data\n");
-	ccci_util_mem_dump(CCCI_DUMP_BOOTUP,
-		rt_data_region->base_ap_view_vir, total_len);
 
 	return 0;
 }
@@ -1534,54 +1490,15 @@ static int ccci_md_epon_set(void)
 	return ret;
 }
 
-struct md1_hs1_sample {
-	struct work_struct work;
-	ktime_t sent;
-};
-
-static void md1_sample_early(struct work_struct *work)
-{
-	static const unsigned int deadlines_ms[] = { 5, 10, 20, 50, 100, 350, 400, 425, 450 };
-	struct md1_hs1_sample *sample = container_of(work, struct md1_hs1_sample, work);
-	unsigned int i;
-	char stage[48];
-
-	for (i = 0; i < ARRAY_SIZE(deadlines_ms); i++) {
-		ktime_t due = ktime_add_ms(sample->sent, deadlines_ms[i]);
-		s64 left = ktime_us_delta(due, ktime_get());
-
-		if (left > 0)
-			usleep_range(left, left + 250);
-		if (ccci_fsm_get_md_state() != BOOT_WAITING_FOR_HS2)
-			break;
-		scnprintf(stage, sizeof(stage), "HS1+%lldus target=%ums",
-			  ktime_us_delta(ktime_get(), sample->sent), deadlines_ms[i]);
-		md1_log_boot_voltage(stage, false);
-	}
-	kfree(sample);
-}
-
-static void md1_sample_start(ktime_t sent)
-{
-	struct md1_hs1_sample *sample = kmalloc(sizeof(*sample), GFP_NOWAIT);
-
-	if (!sample)
-		return;
-	sample->sent = sent;
-	INIT_WORK(&sample->work, md1_sample_early);
-	queue_work(system_unbound_wq, &sample->work);
-}
-
 static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	struct ccci_fsm_command *cmd)
 {
 	int ret;
-	static const unsigned int samples_ms[] = { 250, 500, 1000, 5000 };
 	static const unsigned int vmodem_retry_ms[] = { 20, 100, 350, 425 };
 	struct fire_vmodem_boot vmodem = {};
 	unsigned int vmodem_retry = 0, profile;
 	unsigned long vmodem_deadline;
-	unsigned int sample = 0, next_check = 100;
+	unsigned int next_check = 100;
 	ktime_t hs1_sent = 0;
 	const char *failure = "start failed";
 	int count = 0, user_exit = 0, hs1_got = 0, hs2_got = 0;
@@ -1684,7 +1601,6 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		if (event) {
 			if (event->event_id == CCCI_EVENT_HS1) {
 				hs1_got = 1;
-				ccif_hs2_begin();
 				fsm_broadcast_state(ctl, BOOT_WAITING_FOR_HS2);
 
 				if (event->length == sizeof(struct ccci_header))
@@ -1700,7 +1616,6 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 					goto fail;
 				ccci_md_dump_info(DUMP_MD_BOOTUP_STATUS, NULL, 0);
 				fire_vmodem_boot_refresh(&vmodem);
-				md1_log_boot_voltage("HS1", false);
 				/* this API would alloc skb */
 				failure = "HS1 send failed";
 				ret = ccci_md_send_runtime_data();
@@ -1709,8 +1624,6 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 					goto fail;
 				failure = "HS2 timeout";
 				hs1_sent = ktime_get();
-				md1_sample_start(hs1_sent);
-				sample = 0;
 				next_check = 100;
 			} else if (event->event_id == CCCI_EVENT_HS2) {
 				/* A stale HS2 must not complete a new start before HS1. */
@@ -1735,13 +1648,9 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 				fire_vmodem_boot_refresh(&vmodem);
 				vmodem_retry++;
 			}
-			if (sample < ARRAY_SIZE(samples_ms) && elapsed >= samples_ms[sample]) {
-				md1_log_boot_voltage("waiting for HS2", false);
-				sample++;
-			}
-			/* FS can extend boot well beyond the voltage sample window. */
+			/* Continue CCIF recovery through waits extended by FS. */
 			if (elapsed >= next_check) {
-				ccif_check_hs2(elapsed);
+				ccif_recover_boot_queues();
 				next_check = elapsed + (elapsed < 1000 ? 100 : 500);
 			}
 		}
@@ -1756,8 +1665,6 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		goto abort_start;
 	/* 4. check result, finish command */
 fail:
-	ccif_hs2_end(failure);
-	md1_log_boot_voltage(failure, true);
 	fire_vmodem_boot_end(&vmodem);
 	if (hs1_got)
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS2_TIMEOUT);
@@ -1766,8 +1673,6 @@ fail:
 	goto cleanup_failed;
 abort_start:
 	failure = "aborted";
-	ccif_hs2_end(failure);
-	md1_log_boot_voltage("aborted", true);
 	fire_vmodem_boot_end(&vmodem);
 cleanup_failed:
 	if (fire_md_platform())
@@ -1780,8 +1685,6 @@ cleanup_failed:
 success:
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_READY;
-	ccif_hs2_end("HS2 READY");
-	md1_log_boot_voltage("HS2 READY", true);
 	fire_vmodem_boot_end(&vmodem);
 	fire_md_startup_spm_end();
 	if (fire_md_platform())

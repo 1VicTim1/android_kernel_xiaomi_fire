@@ -75,16 +75,13 @@ struct sk_buff { void *data; unsigned len; };
 struct ccci_per_md { int data_usb_bypass; } md;
 
 static unsigned long jiffies;
-static int locked, atomic_ctx, room, sleeps, fault, freed, result, state;
+static int locked, atomic_ctx, room, sleeps, fault, freed, last_write_len, state;
 #define ccci_get_per_md_data() (&md)
 #define ccci_fsm_get_md_state() state
-#define fire_request_begin(s,q) 1
-#define fire_request_end(id,seq,r) do { assert((id)==1); result=(r); } while (0)
 #define ccci_ringbuf_writeable(rb,n) room
-#define ccci_ringbuf_write(rb,d,n) (fault==1 ? -1 : (int)(n))
+#define ccci_ringbuf_write(rb,d,n) (fault==1 ? -1 : (last_write_len=(n)))
 #define ccci_md_inc_tx_seq_num(t,h) ((h)->seq_num=(t)->seq_nums[OUT][(h)->channel]++)
 #define ccci_channel_update_packet_counter(cnt,h) ((cnt)[(h)->channel]++)
-#define ccif_note_boot_packet(...) ((void)0)
 #define ccci_md_add_log_history(...) ((void)0)
 #define ccci_free_skb(s) (++freed)
 static void usleep_range(int min, int max) {
@@ -116,7 +113,7 @@ static void test_tx(void) {
     assert(!sleeps && !locked);
     state=BOOT_WAITING_FOR_HS2;
     assert(md_ccif_op_send_skb(0,4,&skb,1,1)==-ETIMEDOUT);
-    assert(result==-ETIMEDOUT && sleeps==30 && !locked);
+    assert(!last_write_len && sleeps==30 && !locked);
     sleeps=0;
     fault=2;
     assert(md_ccif_op_send_skb(0,4,&skb,1,1)==-ENODEV);
@@ -127,7 +124,7 @@ static void test_tx(void) {
     fault=3;
     room=0;
     assert(!md_ccif_op_send_skb(0,4,&skb,1,1));
-    assert(result==3476 && sleeps==2 && !locked && freed==1 && writes==2);
+    assert(last_write_len==3476 && sleeps==2 && !locked && freed==1 && writes==2);
     assert(ctrl.traffic_info.seq_nums[OUT][CCCI_FS_TX]==1);
     assert(ctrl.traffic_info.logic_ch_pkt_cnt[CCCI_FS_TX]==1);
 }

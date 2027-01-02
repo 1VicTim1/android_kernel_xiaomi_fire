@@ -4,8 +4,6 @@
  */
 
 #include <linux/delay.h>
-#include <linux/stacktrace.h>
-#include <linux/tracepoint.h>
 #include <linux/workqueue.h>
 #include <linux/platform_device.h>
 #include <linux/interrupt.h>
@@ -306,7 +304,8 @@ static void fire_md_startup_spm_begin(void)
 		if (i < 10)
 			usleep_range(1000, 1500);
 	}
-	pr_info("fire-md1: startup SPM source clock ack=%d\n", ack);
+	if (ack != 1)
+		pr_warn("fire-md1: startup SPM source clock ack=%d\n", ack);
 }
 
 void fire_md_startup_spm_end(void)
@@ -582,56 +581,6 @@ static void md_cd_dump_debug_register(struct ccci_modem *md, bool isr_skip_dump)
 
 	atomic_set(&reg_dump_ongoing, 0);
 }
-
-static DEFINE_MUTEX(fire_sample_lock);
-static char fire_first_boot[PAGE_SIZE];
-static size_t fire_used;
-static bool fire_complete;
-
-/* MT6768 exposes both MD boot status words directly in INFRACFG.
- * Use the same read-only registers as md_cd_get_md_bootup_status().
- */
-static void __iomem *fire_boot_status;
-
-static void fire_unmap_boot_status(void *data)
-{
-	guard(mutex)(&fire_sample_lock);
-	if (fire_boot_status == data)
-		fire_boot_status = NULL;
-}
-
-static void fire_map_boot_status(struct device *dev)
-{
-	struct device_node *np __free(device_node) =
-		of_find_compatible_node(NULL, NULL, "mediatek,infracfg");
-	struct resource res;
-	void __iomem *base;
-
-	if (ap_plat_info != 6768 || md_cd_plat_val_ptr.md_gen != 6293 ||
-	    !np || of_address_to_resource(np, 0, &res) ||
-	    res.start != 0x1020e000 || resource_size(&res) < 0x308)
-		return;
-	base = devm_ioremap(dev, res.start + 0x300, 2 * sizeof(u32));
-	if (!base || devm_add_action_or_reset(dev, fire_unmap_boot_status, base))
-		return;
-
-	guard(mutex)(&fire_sample_lock);
-	fire_boot_status = base;
-}
-
-static ssize_t md1_boot_show(struct device *dev, struct device_attribute *attr,
-			     char *buf)
-{
-	guard(mutex)(&fire_sample_lock);
-	return sysfs_emit(buf, "%s", fire_used ? fire_first_boot : "pending\n");
-}
-static DEVICE_ATTR_RO(md1_boot);
-
-static struct attribute *fire_md_attrs[] = {
-	&dev_attr_md1_boot.attr,
-	NULL,
-};
-ATTRIBUTE_GROUPS(fire_md);
 
 #if IS_ENABLED(CONFIG_FIRE_MD_POWER)
 static u32 fire_mdpm_status(void)
@@ -1313,11 +1262,7 @@ static int md_start_platform(struct ccci_modem *md)
 		return 0;
 	md_cd_io_remap_md_side_register(md);
 	fire_map_spm(&md->plat_dev->dev);
-	fire_map_boot_status(&md->plat_dev->dev);
 	md1_pmic_setting_init(md->plat_dev);
-	/* Capture the inherited selector before CCCI programs VMODEM. */
-	if (ap_plat_info == 6768)
-		md1_log_boot_voltage("pre-power", false);
 
 	if (ap_plat_info == 6989)
 		dpsw_io_remap();
@@ -1974,89 +1919,6 @@ static int md_cd_vcore_config_old (unsigned int hold_req)
 	return ret;
 }
 
-#if IS_ENABLED(CONFIG_TRACEPOINTS) && IS_ENABLED(CONFIG_STACKTRACE)
-/* Built-in regmap tracepoint. Only successful single-register writes. */
-DECLARE_TRACE(regmap_reg_write,
-	      TP_PROTO(struct regmap *map, unsigned int reg, unsigned int val),
-	      TP_ARGS(map, reg, val));
-
-struct md1_vsel_record {
-	u64 time_us;
-	unsigned int selector;
-	unsigned int depth;
-	unsigned long stack[12];
-};
-
-static struct md1_vsel_record md1_writes[8];
-static atomic_t md1_write_count = ATOMIC_INIT(0);
-static unsigned int md1_vsel_addr, md1_vsel_mask;
-static struct regmap *md1_watch_map;
-
-/* Runs under the regmap lock. No logging, allocation or further PMIC I/O. */
-static void md1_record_vsel(void *data, struct regmap *map, unsigned int reg,
-			    unsigned int val)
-{
-	struct md1_vsel_record *entry;
-	unsigned int n;
-
-	if (map != data || reg != md1_vsel_addr)
-		return;
-	n = atomic_fetch_inc(&md1_write_count);
-	if (n >= ARRAY_SIZE(md1_writes))
-		return;
-	entry = &md1_writes[n];
-	entry->time_us = ktime_to_us(ktime_get());
-	entry->selector = (val & md1_vsel_mask) >> __ffs(md1_vsel_mask);
-	entry->depth = stack_trace_save(entry->stack, ARRAY_SIZE(entry->stack), 1);
-}
-
-static void md1_watch_end(struct work_struct *work)
-{
-	unsigned int i, j, count;
-
-	unregister_trace_regmap_reg_write(md1_record_vsel, md1_watch_map);
-	tracepoint_synchronize_unregister();
-	count = atomic_read(&md1_write_count);
-	CCCI_NORMAL_LOG(0, TAG, "MD1 boot AP vsel writes=%u (first %zu captured)\n",
-			count, ARRAY_SIZE(md1_writes));
-	for (i = 0; i < min_t(unsigned int, count, ARRAY_SIZE(md1_writes)); i++) {
-		struct md1_vsel_record *entry = &md1_writes[i];
-
-		CCCI_NORMAL_LOG(0, TAG, "MD1 boot AP write %u at_us=%llu selector=%u\n",
-				i, entry->time_us, entry->selector);
-		for (j = 0; j < entry->depth; j++)
-			CCCI_NORMAL_LOG(0, TAG, "MD1 boot AP write %u caller %ps\n",
-					i, (void *)entry->stack[j]);
-	}
-}
-
-static DECLARE_DELAYED_WORK(md1_watch_stop, md1_watch_end);
-
-static void md1_watch_start(void)
-{
-	struct regulator *reg = md_reg_table[0].reg_ref;
-	struct regmap *map;
-	int ret;
-
-	/* First MD1 boot only. Never leave global write tracing on for HS2. */
-	if (md1_watch_map || md_cd_plat_val_ptr.md_gen != 6293 ||
-	    IS_ERR_OR_NULL(reg) || strcmp(md_reg_table[0].reg_name, "md-vmodem"))
-		return;
-	map = regulator_get_regmap(reg);
-	if (IS_ERR_OR_NULL(map) ||
-	    regulator_get_hardware_vsel_register(reg, &md1_vsel_addr, &md1_vsel_mask) ||
-	    !md1_vsel_mask)
-		return;
-	ret = register_trace_regmap_reg_write(md1_record_vsel, map);
-	CCCI_NORMAL_LOG(0, TAG, "MD1 boot AP vsel watch reg=%#x ret=%d\n",
-			md1_vsel_addr, ret);
-	if (!ret) {
-		md1_watch_map = map;
-		schedule_delayed_work(&md1_watch_stop, msecs_to_jiffies(2000));
-	}
-}
-#endif
-
 /*
  * MT6358 VOSEL_SLEEP uses bits 6:0 of CON1, per the MT6768 4.19 PMIC
  * definitions. ELR0 is the active selector; DBG0 reports the live selector.
@@ -2121,7 +1983,8 @@ static void fire_md_xo_start(void)
 			fire_xo_held = true;
 		}
 	}
-	pr_info("fire-md1: XO_CEL start rc=%d\n", ret);
+	if (ret)
+		pr_warn("fire-md1: XO_CEL start failed: %d\n", ret);
 }
 
 static void fire_md_infra_start(void)
@@ -2153,7 +2016,8 @@ static void fire_md_infra_start(void)
 			else
 				fire_md_gates[i] = clk;
 		}
-		pr_info("fire-md1: infra clock id=%u rc=%d\n", spec.args[0], ret);
+		if (ret)
+			pr_warn("fire-md1: infra clock id=%u failed: %d\n", spec.args[0], ret);
 	}
 }
 
@@ -2223,8 +2087,8 @@ void fire_vmodem_boot_begin(struct fire_vmodem_boot *boot, unsigned int profile)
 	boot->active = true;
 	ret = regmap_update_bits(map, FIRE_VMODEM_CON1, FIRE_VMODEM_VOSEL_MASK,
 				 FIRE_VMODEM_750MV_SEL);
-	pr_info("fire-md1: VMODEM HS2 test start old_sleep=%#x sleep_write=%d\n",
-		boot->saved_sleep, ret);
+	if (ret)
+		pr_warn("fire-md1: VMODEM sleep selector setup failed: %d\n", ret);
 }
 
 void fire_vmodem_boot_refresh(struct fire_vmodem_boot *boot)
@@ -2251,8 +2115,8 @@ void fire_vmodem_boot_refresh(struct fire_vmodem_boot *boot)
 	}
 	if ((sel & FIRE_VMODEM_VOSEL_MASK) < FIRE_VMODEM_750MV_SEL) {
 		ret = regulator_sync_voltage(reg);
-		pr_info("fire-md1: VMODEM HS2 active selector was %#x sync=%d\n",
-			sel & FIRE_VMODEM_VOSEL_MASK, ret);
+		if (ret)
+			pr_warn("fire-md1: VMODEM active selector sync failed: %d\n", ret);
 	}
 }
 
@@ -2272,83 +2136,11 @@ void fire_vmodem_boot_end(struct fire_vmodem_boot *boot)
 	if (!ret && (sel & FIRE_VMODEM_VOSEL_MASK) == FIRE_VMODEM_750MV_SEL) {
 		ret = regmap_update_bits(map, FIRE_VMODEM_CON1, FIRE_VMODEM_VOSEL_MASK,
 					 boot->saved_sleep);
-		pr_info("fire-md1: VMODEM HS2 test restore sleep=%#x rc=%d\n",
-			boot->saved_sleep, ret);
+		if (ret)
+			pr_warn("fire-md1: VMODEM sleep selector restore failed: %d\n", ret);
 	} else if (ret) {
 		pr_warn("fire-md1: VMODEM sleep selector restore read failed: %d\n", ret);
-	} else {
-		pr_info("fire-md1: VMODEM sleep selector changed to %#x during HS2 test\n",
-			sel & FIRE_VMODEM_VOSEL_MASK);
 	}
-}
-
-void md1_log_boot_voltage(const char *stage, bool final)
-{
-	int i, active_uv = -ENODATA, enabled = -ENODATA, target_uv = -ENODATA;
-	int spm, asleep, sleep_uv = -ENODATA;
-	char status[40] = "";
-	s64 us = ktime_to_us(ktime_get());
-
-	/* Read at sample time, before the slower regulator transactions. */
-	scoped_guard(mutex, &fire_sample_lock) {
-		enum MD_STATE state = ccci_fsm_get_md_state();
-
-		if (!fire_complete && fire_boot_status &&
-		    (state == BOOT_WAITING_FOR_HS2 || state == READY)) {
-			u32 first = readl(fire_boot_status);
-			u32 second = readl(fire_boot_status + sizeof(u32));
-
-			scnprintf(status, sizeof(status), " boot=%08x/%08x", first, second);
-		}
-	}
-
-	spm = fire_spm_field(FIRE_SPM_DVS_LEVEL, GENMASK(23, 16));
-	asleep = fire_md1_sleep_state();
-
-	for (i = 0; i < ARRAY_SIZE(md_reg_table); i++) {
-		struct regulator *reg = md_reg_table[i].reg_ref;
-		struct regmap *map;
-		unsigned int addr, mask, raw;
-
-		if (IS_ERR_OR_NULL(reg) || strcmp(md_reg_table[i].reg_name, "md-vmodem"))
-			continue;
-		/* Compare the programmed selector with the PMIC status register.
-		 * A sleep-state override need not change the programmed value.
-		 */
-		map = regulator_get_regmap(reg);
-		if (!IS_ERR_OR_NULL(map) &&
-		    !regulator_get_hardware_vsel_register(reg, &addr, &mask) &&
-		    mask && !regmap_read(map, addr, &raw))
-			target_uv = regulator_list_voltage(reg, (raw & mask) >> __ffs(mask));
-
-		if (map && map == fire_vmodem_map() &&
-		    !regmap_read(map, FIRE_VMODEM_CON1, &raw))
-			sleep_uv = regulator_list_voltage(reg, raw & FIRE_VMODEM_VOSEL_MASK);
-
-		active_uv = regulator_get_voltage(reg);
-		enabled = regulator_is_enabled(reg);
-		break;
-	}
-	CCCI_NORMAL_LOG(0, TAG,
-		"MD1 boot %s VMODEM=%d uV enabled=%d programmed_uV=%d spm_level=%d\n",
-		stage, active_uv, enabled, target_uv, spm);
-
-	/* Preserve the first handshake even if Android retries or logs rotate. */
-	guard(mutex)(&fire_sample_lock);
-	if (fire_complete)
-		return;
-	fire_used += scnprintf(fire_first_boot + fire_used,
-			       sizeof(fire_first_boot) - fire_used,
-			       "%lld %s active_uV=%d programmed_uV=%d enabled=%d spm_level=%d asleep=%d sleep_uV=%d%s\n",
-			       us, stage, active_uv, target_uv, enabled, spm, asleep, sleep_uv, status);
-	if (!strcmp(stage, "pre-power") || !strcmp(stage, "HS1"))
-		fire_used += scnprintf(fire_first_boot + fire_used,
-				       sizeof(fire_first_boot) - fire_used,
-				       "%s request_uV=%lu..%lu adc_ch=%d raw=%d mV=%d\n",
-				       stage, md_reg_table[0].reg_vol0,
-				       md_reg_table[0].reg_vol1, ccci_get_adc_num(),
-				       ccci_get_adc_val(), ccci_get_adc_mV());
-	fire_complete = final;
 }
 
 /* Selector zero is 500 mV on MT6358. Enable status is independent.
@@ -2425,9 +2217,6 @@ static int md_cd_power_on(struct ccci_modem *md)
 	int ret = 0;
 	struct arm_smccc_res res;
 
-#if IS_ENABLED(CONFIG_TRACEPOINTS) && IS_ENABLED(CONFIG_STACKTRACE)
-	md1_watch_start();
-#endif
 	/* step 1: PMIC setting,if setting DPSW bypass this step */
 	if (!(md_cd_plat_val_ptr.power_flow_config & (1 << MD_DPSW_SETTING)))
 		md1_pmic_setting_on();
@@ -2971,7 +2760,6 @@ static struct platform_driver ccci_modem_driver = {
 
 	.driver = {
 		   .name = "driver_modem",
-		   .dev_groups = fire_md_groups,
 #if IS_ENABLED(CONFIG_OF)
 		   .of_match_table = ccci_modem_of_ids,
 #endif

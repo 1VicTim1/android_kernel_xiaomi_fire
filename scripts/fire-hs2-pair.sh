@@ -16,28 +16,6 @@ if [[ ${1:-} == --diff || ${1:-} == --compare ]]; then
     diff -u --label "$2" --label "$3" <(dt_rows "$2") <(dt_rows "$3")
     exit
 fi
-if [[ ${1:-} == --rf-diff ]]; then
-    [[ $# == 3 ]] || { echo "Usage: $0 --rf-diff FIRST SECOND" >&2; exit 2; }
-    rf_rows() {
-        tr -d '\r' < "$1" | awk '
-            /fire-md1: HS1 (board ADC|memory|smem) / {
-                sub(/^.*fire-md1: /, ""); print
-            }
-            $3 ~ /^rpc-(rx|tx)$/ && $7 ~ /^400[23679e]$/ {
-                $1 = $2 = ""; sub(/^  /, ""); print
-            }
-            /^dt:.*(GPIO[_-]FDD|md_drdi_rf_set_idx|md[_-]auxadc.*io-channels)/ { print }
-        '
-    }
-    for report in "$2" "$3"; do
-        if ! grep -Eq 'fire-md1: HS1 board ADC|rpc-(rx|tx).* 400[23679e] ' "$report"; then
-            echo "Missing RF boot trace in $report" >&2
-            exit 2
-        fi
-    done
-    diff -u --label "$2" --label "$3" <(rf_rows "$2") <(rf_rows "$3")
-    exit
-fi
 adb wait-for-device
 shell=(sh)
 if [[ ${FIRE_ROOT:-0} == 1 || ${1:-} == --root ]]; then
@@ -48,29 +26,9 @@ echo "kernel=$(uname -r) slot=$(getprop ro.boot.slot_suffix) uptime=$(cut -d' ' 
 if [ -r /proc/config.gz ]; then
     zcat /proc/config.gz | grep -E '^(# )?CONFIG_FIRE_(MTK_CCCI|SCP_CM4|MD_POWER)(=| )'
 fi
-pattern='fire-auxadc:|CCISM|fire-md1:|SPM MD1 clock|MD1 clock request|MT6768 MD1 SPM|md source (request|requeset|release|ack|settle) fail|spmfw init|DRAM type=|dram step|dvfsrc.*(init:|start:|unrecognized|bootloader)|MD1 boot|md-vmodem|MD1 using MT6768|md_ch =|md_state change|HS1|HS2|send runtime data|CCIF_CLK_RELEASE|early exception detected|TX:ERR rbf write|md_boot_status|seq number out-of-order|drop on channel 0|HS1 runtime ready|HS1 CCIF packet'
-echo '== First MD1 boot, current kernel =='
-for attr in spm_boot md1_boot ccif_boot; do
-    found=0
-    for f in /sys/bus/platform/devices/*/"$attr"; do
-        if [ -r "$f" ]; then
-            echo "$f"
-            cat "$f" && found=1
-        fi
-    done
-    [ "$found" = 1 ] || echo "$attr unavailable"
-done
-echo '== First HS1 request trace =='
-if [ -r /proc/fire_md1_requests ]; then
-    cat /proc/fire_md1_requests
-else
-    echo 'Trace unavailable. Requires a kernel with the trace and a permitted root shell.'
-fi
-echo '== First HS2 queue details =='
-if [ -r /proc/fire_md1_details ]; then
-    cat /proc/fire_md1_details
-else
-    echo 'Queue detail trace unavailable. Requires a kernel with the detail trace and a permitted root shell.'
+pattern='fire-md1:|MD_BOOT_HS[12]_FAIL|early exception detected|CCIF TX timeout|seq number out-of-order'
+if [ -r /sys/module/ccci_md_all/parameters/fire_md_profile ]; then
+    echo "next_profile=$(cat /sys/module/ccci_md_all/parameters/fire_md_profile)"
 fi
 echo '== Current boot only =='
 if dmesg >/dev/null 2>&1; then
