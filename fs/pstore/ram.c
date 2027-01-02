@@ -21,6 +21,9 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/mm.h>
+#if defined(CONFIG_TRACEPOINTS) && defined(CONFIG_PM_SLEEP)
+#include <trace/events/power.h>
+#endif
 
 #include "internal.h"
 #include "ram_internal.h"
@@ -97,6 +100,7 @@ struct ramoops_context {
 	struct persistent_ram_ecc_info ecc_info;
 	unsigned int max_dump_cnt;
 	unsigned int dump_write_cnt;
+	bool pm_trace_registered;
 	/* _read_cnt need clear on ramoops_pstore_open */
 	unsigned int dump_read_cnt;
 	unsigned int console_read_cnt;
@@ -107,6 +111,28 @@ struct ramoops_context {
 };
 
 static struct platform_device *dummy;
+
+#if defined(CONFIG_TRACEPOINTS) && defined(CONFIG_PM_SLEEP)
+static bool pm_trace;
+module_param(pm_trace, bool, 0400);
+MODULE_PARM_DESC(pm_trace, "Record suspend/resume phase boundaries in the RAM console");
+
+/* printk consoles are suspended across dpm_suspend() and s2idle. Keep
+ * phase boundaries in the RAM ring without waking a UART or doing I/O
+ * to disk. The tracepoint can run with interrupts disabled.
+ */
+static void notrace ramoops_pm_phase(void *data, const char *action, int val, bool start)
+{
+	struct ramoops_context *cxt = data;
+	char line[112];
+	int len;
+
+	len = scnprintf(line, sizeof(line), "ramoops-pm: mono_us=%llu %s[%d] %s\n",
+			div_u64(ktime_get_mono_fast_ns(), NSEC_PER_USEC),
+			action, val, start ? "begin" : "end");
+	persistent_ram_write(cxt->cprz, line, len);
+}
+#endif
 
 static int ramoops_pstore_open(struct pstore_info *psi)
 {
@@ -865,6 +891,16 @@ static int ramoops_probe(struct platform_device *pdev)
 	ramoops_pmsg_size = pdata->pmsg_size;
 	ramoops_ftrace_size = pdata->ftrace_size;
 
+#if defined(CONFIG_TRACEPOINTS) && defined(CONFIG_PM_SLEEP)
+	if (pm_trace && cxt->cprz) {
+		err = register_trace_suspend_resume(ramoops_pm_phase, cxt);
+		if (!err)
+			cxt->pm_trace_registered = true;
+		else
+			pr_warn("suspend trace unavailable: %d\n", err);
+	}
+#endif
+
 	pr_info("using 0x%lx@0x%llx, ecc: %d\n",
 		cxt->size, (unsigned long long)cxt->phys_addr,
 		cxt->ecc_info.ecc_size);
@@ -885,6 +921,13 @@ static void ramoops_remove(struct platform_device *pdev)
 {
 	struct ramoops_context *cxt = &oops_cxt;
 
+#if defined(CONFIG_TRACEPOINTS) && defined(CONFIG_PM_SLEEP)
+	if (cxt->pm_trace_registered) {
+		unregister_trace_suspend_resume(ramoops_pm_phase, cxt);
+		tracepoint_synchronize_unregister();
+		cxt->pm_trace_registered = false;
+	}
+#endif
 	pstore_unregister(&cxt->pstore);
 
 	kvfree(cxt->pstore.buf);
@@ -925,6 +968,8 @@ static void __init ramoops_register_dummy(void)
 		if (reserve_mem_find_by_name(mem_name, &start, &size)) {
 			mem_address = start;
 			mem_size = size;
+		} else if (!mem_size) {
+			pr_warn("reserved memory '%s' unavailable\n", mem_name);
 		}
 	}
 

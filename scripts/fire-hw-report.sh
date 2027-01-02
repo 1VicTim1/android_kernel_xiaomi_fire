@@ -2,6 +2,32 @@
 # SPDX-License-Identifier: GPL-2.0
 # Run from a host with adb after reproducing the issue in Android.
 set -eu
+if [[ ${1:-} == --pstore ]]; then
+    # Read as root before another reboot. Do not mount, clear, or read pmsg.
+    adb shell -T 'su -c "sh -s"' <<'PSTORE'
+set -eu
+[ "$(id -u)" = 0 ] || { echo "Root required" >&2; exit 1; }
+echo "kernel=$(uname -r) bootreason=$(getprop ro.boot.bootreason)"
+grep ' /sys/fs/pstore ' /proc/mounts || echo 'pstore not mounted'
+for path in /sys/module/pstore/parameters/backend /sys/module/ramoops/parameters/*; do
+    if [ -r "$path" ]; then echo "$path=$(cat "$path")"; fi
+done
+echo '== Current boot registration =='
+dmesg | grep -iE 'ramoops|pstore:|reserve_mem:' | grep -v 'command line:' || true
+found=0
+for f in /sys/fs/pstore/console-ramoops* /sys/fs/pstore/dmesg-ramoops*; do
+    [ -r "$f" ] || continue
+    found=1
+    echo "== $f ($(wc -c < "$f") bytes) =="
+    cat "$f"
+    echo
+done
+if [ "$found" = 0 ]; then
+    echo 'No readable ramoops console or oops record. Compare registration and mem_address across boots.'
+fi
+PSTORE
+    exit
+fi
 adb shell sh <<'ANDROID'
 echo "Kernel $(uname -r)"
 echo "Boot complete: $(getprop sys.boot_completed)"
@@ -11,7 +37,8 @@ for path in /proc/device-tree/reserved-memory/*/compatible; do
     if [ -r "$path" ] && grep -aq ramoops "$path"; then echo "ramoops DT: $path"; fi
 done
 echo "Boot reason: $(getprop ro.boot.bootreason)"
-for path in /sys/module/pstore_blk/parameters/best_effort /sys/module/pstore_blk/parameters/blkdev \
+for path in /sys/module/pstore/parameters/backend /sys/module/ramoops/parameters/pm_trace \
+            /sys/module/pstore_blk/parameters/best_effort /sys/module/pstore_blk/parameters/blkdev \
             /sys/power/mem_sleep /sys/devices/system/cpu/cpuidle/current_driver \
             /sys/power/suspend_stats/* /sys/power/pm_wakeup_irq /sys/power/wakeup_count; do
     if [ -r "$path" ]; then echo "$path=$(cat "$path")"; fi

@@ -1085,3 +1085,45 @@ and compare ichg_adc_ma with ichg_set_ma. iinlim_ma is a limit. Measure
 actual input watts with a protocol-compatible USB meter. Check fallback
 to 5 V, unplug/replug, both cable orientations, suspend/wake and ADB
 enumeration on a data port. Stop on abnormal heat, voltage or faults.
+
+## Fire sleep and first MD1 boot capture
+
+Build the device branch's kernel/fire_defconfig or gki_defconfig with
+fire_6_12.fragment. Both extend the kernel command line with a named
+memblock allocation (2 MiB aligned to 2 MiB). Ramoops uses 1 MiB for
+console, 512 KiB for pmsg and two 256 KiB oops/panic records. This does
+not require a DTB edit, a fixed physical address or a write to expdb.
+
+    bash scripts/fire-hw-report.sh --pstore > before.txt
+    # After the next reboot, before rebooting again:
+    bash scripts/fire-hw-report.sh --pstore > after.txt
+
+Use an authorized root shell via su. Check for backend=ramoops, a nonzero
+mem_size and the same mem_address on both boots. A first boot can have
+no prior records. RAM retention depends on the reset type, bootloader
+and memory layout. A power cut or memory wipe can lose the entire log.
+If needed, run scripts/fire-sleep-log.sh before unplugging as a separate
+file-based fallback. No panic is necessary for the RAM console.
+
+ramoops.pm_trace=1 records suspend_resume events directly in the console
+zone while printk consoles can be suspended. Look for the last ramoops-pm:
+line, including machine_suspend and dpm_resume_noirq begin/end. A missing
+end narrows the stage but does not identify a driver. The mono_us clock
+excludes time in suspend. Treat the captured console as a private log.
+
+    bash scripts/fire-hs2-pair.sh --root > port.txt
+    # Collect stock.txt on the reference handset with the same script.
+    bash scripts/fire-hs2-pair.sh --diff stock.txt port.txt
+
+MD_SIM_TYPE now registers on the CCCI system port without requiring an
+SCP probe. The first receipt is logged without the type. This is separate
+from getting an HS2 response. In fire_md1_requests, match RPC slots and
+opcodes to the request detail (sim=0 means unknown). The FS 0x1022 first
+scalar is a candidate only when the reply begins with a recognized header.
+The vendor operation result before fragmentation is not available here.
+Transport rc remains the CCIF result. In fire_md1_details, us uses the
+same HS1 origin as the request trace, ms counts from the HS1 reply and
+valid is a bitmask of sampled queue IDs. last_tx_read_change_ms is the
+last observed movement between valid samples (zero if unseen), not an
+acknowledgement of the operation. Compare both reports through READY,
+radio service startup, network registration and data.

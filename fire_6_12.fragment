@@ -1,3 +1,10 @@
+# Match device/fire_defconfig. Named RAM avoids a fixed address or expdb writes.
+CONFIG_CMDLINE="console=ttynull stack_depot_disable=on cgroup_disable=pressure kasan.stacktrace=off kvm-arm.mode=protected reserve_mem=2M:2M:firelog ramoops.mem_name=firelog ramoops.record_size=262144 ramoops.console_size=1048576 ramoops.pmsg_size=524288 ramoops.ftrace_size=0 ramoops.pm_trace=1 bootconfig"
+CONFIG_CMDLINE_EXTEND=y
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=y
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_PMSG=y
 CONFIG_ARCH_MEDIATEK=y
 CONFIG_EINT_MTK=y
 CONFIG_PINCTRL_MT6768=y
