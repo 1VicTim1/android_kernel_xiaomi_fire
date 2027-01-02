@@ -20,6 +20,7 @@
 #include "ccci_config.h"
 #include "ccci_common_config.h"
 #include <linux/clk.h>
+#include <dt-bindings/clock/mediatek,mt6768-clk.h>
 #ifdef USING_PM_RUNTIME
 #include <linux/pm_runtime.h>
 #else
@@ -215,7 +216,7 @@ int fire_md1_sleep_state(void)
 	return active < 0 ? active : !active;
 }
 
-static void fire_mdsrc_smc(bool set)
+static int fire_mdsrc_smc(bool set)
 {
 	struct arm_smccc_res res;
 
@@ -223,6 +224,7 @@ static void fire_mdsrc_smc(bool set)
 	if (res.a0)
 		pr_warn_ratelimited("CCCI: SPM MD1 clock set=%d returned %#lx\n",
 				    set, res.a0);
+	return res.a0 ? -EIO : 0;
 }
 
 /* Once the primary request fails, pair nested users and the last release
@@ -278,6 +280,45 @@ static bool mdsrc_request(int set, struct arm_smccc_res *res)
 	return true;
 }
 
+/* A temporary SPM request shares the fallback's nested reference count. */
+static bool fire_startup_spm_held;
+
+static void fire_md_startup_spm_begin(void)
+{
+	int i, ack, ret;
+
+	scoped_guard(spinlock_irqsave, &fire_spm_lock) {
+		if (!fire_spm || fire_primary_users || s_md_clock_src_callback) {
+			pr_warn("fire-md1: startup SPM request unavailable\n");
+			return;
+		}
+		ret = fire_mdsrc_smc(true);
+		if (ret)
+			return;
+		fire_mdsrc_users++;
+		fire_startup_spm_held = true;
+	}
+
+	for (i = 0; i <= 10; i++) {
+		ack = fire_spm_field(FIRE_AP_MDSRC_REQ, FIRE_AP_MDSRC_ACK);
+		if (ack != 0)
+			break;
+		if (i < 10)
+			usleep_range(1000, 1500);
+	}
+	pr_info("fire-md1: startup SPM source clock ack=%d\n", ack);
+}
+
+void fire_md_startup_spm_end(void)
+{
+	guard(spinlock_irqsave)(&fire_spm_lock);
+	if (!fire_startup_spm_held)
+		return;
+	fire_startup_spm_held = false;
+	if (fire_mdsrc_users && !--fire_mdsrc_users)
+		fire_mdsrc_smc(false);
+}
+
 static void fire_unmap_spm(void *data)
 {
 #if IS_ENABLED(CONFIG_FIRE_MD_POWER)
@@ -291,6 +332,7 @@ static void fire_unmap_spm(void *data)
 		fire_mdsrc_smc(false);
 	fire_primary_users = 0;
 	fire_mdsrc_users = 0;
+	fire_startup_spm_held = false;
 	fire_spm = NULL;
 }
 
@@ -2024,8 +2066,13 @@ static void md1_watch_start(void)
 #define FIRE_VMODEM_750MV_SEL	0x28
 
 static bool fire_vmodem_hs2;
-module_param(fire_vmodem_hs2, bool, 0400);
+module_param(fire_vmodem_hs2, bool, 0600);
 MODULE_PARM_DESC(fire_vmodem_hs2, "Test the Fire MT6358 VMODEM boot selectors");
+
+bool fire_md_platform(void)
+{
+	return ap_plat_info == 6768 && md_cd_plat_val_ptr.md_gen == 6293;
+}
 
 static struct regmap *fire_vmodem_map(void)
 {
@@ -2033,8 +2080,7 @@ static struct regmap *fire_vmodem_map(void)
 	unsigned int addr, mask;
 	struct regmap *map;
 
-	if (ap_plat_info != 6768 || md_cd_plat_val_ptr.md_gen != 6293 ||
-	    IS_ERR_OR_NULL(reg) ||
+	if (!fire_md_platform() || IS_ERR_OR_NULL(reg) ||
 	    regulator_get_hardware_vsel_register(reg, &addr, &mask) ||
 	    addr != MT6358_BUCK_VMODEM_ELR0 || mask != FIRE_VMODEM_VOSEL_MASK)
 		return NULL;
@@ -2042,13 +2088,123 @@ static struct regmap *fire_vmodem_map(void)
 	return IS_ERR(map) ? NULL : map;
 }
 
-void fire_vmodem_boot_begin(struct fire_vmodem_boot *boot)
+/* MT6358 XO_EXTBUF4 is the cellular oscillator output. */
+#define FIRE_DCXO_CW00		0x788
+#define FIRE_XO_CEL_MODE	GENMASK_U32(10, 9)
+#define FIRE_XO_CEL_ENABLE	BIT(11)
+#define FIRE_XO_CEL_MASK	(FIRE_XO_CEL_MODE | FIRE_XO_CEL_ENABLE)
+
+static const unsigned int fire_md_gate_ids[] = {
+	CLK_INFRA_AES_TOP0_BCLK,
+	CLK_INFRA_MODEM_TEMP_SHARE,
+};
+static struct clk *fire_md_gates[ARRAY_SIZE(fire_md_gate_ids)];
+static unsigned int fire_xo_saved;
+static bool fire_xo_held;
+
+static void fire_md_xo_start(void)
+{
+	struct regmap *map = fire_vmodem_map();
+	unsigned int saved;
+	int ret;
+
+	if (!map) {
+		pr_warn("fire-md1: XO_CEL PMIC unavailable\n");
+		return;
+	}
+	ret = regmap_read(map, FIRE_DCXO_CW00, &saved);
+	if (!ret) {
+		ret = regmap_update_bits(map, FIRE_DCXO_CW00, FIRE_XO_CEL_MASK,
+					 FIRE_XO_CEL_ENABLE);
+		if (!ret) {
+			fire_xo_saved = saved & FIRE_XO_CEL_MASK;
+			fire_xo_held = true;
+		}
+	}
+	pr_info("fire-md1: XO_CEL start rc=%d\n", ret);
+}
+
+static void fire_md_infra_start(void)
+{
+	struct device_node *node __free(device_node) =
+		of_find_compatible_node(NULL, NULL, "mediatek,mt6768-infracfg_ao");
+	struct of_phandle_args spec = { .args_count = 1 };
+	unsigned int i;
+
+	if (!node)
+		node = of_find_compatible_node(NULL, NULL, "mediatek,infracfg_ao");
+	if (!node) {
+		pr_warn("fire-md1: infracfg clock provider unavailable\n");
+		return;
+	}
+	spec.np = node;
+	for (i = 0; i < ARRAY_SIZE(fire_md_gates); i++) {
+		struct clk *clk;
+		int ret;
+
+		spec.args[0] = fire_md_gate_ids[i];
+		clk = of_clk_get_from_provider(&spec);
+		if (IS_ERR(clk))
+			ret = PTR_ERR(clk);
+		else {
+			ret = clk_prepare_enable(clk);
+			if (ret)
+				clk_put(clk);
+			else
+				fire_md_gates[i] = clk;
+		}
+		pr_info("fire-md1: infra clock id=%u rc=%d\n", spec.args[0], ret);
+	}
+}
+
+void fire_md_clocks_start(unsigned int profile)
+{
+	if (!fire_md_platform())
+		return;
+	if (profile & FIRE_MD_XO_CEL)
+		fire_md_xo_start();
+	if (profile & FIRE_MD_INFRA)
+		fire_md_infra_start();
+	if (profile & FIRE_MD_SPM)
+		fire_md_startup_spm_begin();
+}
+
+void fire_md_clocks_stop(void)
+{
+	unsigned int i, current_sel;
+	struct regmap *map;
+	int ret;
+
+	fire_md_startup_spm_end();
+	for (i = 0; i < ARRAY_SIZE(fire_md_gates); i++) {
+		if (!fire_md_gates[i])
+			continue;
+		clk_disable_unprepare(fire_md_gates[i]);
+		clk_put(fire_md_gates[i]);
+		fire_md_gates[i] = NULL;
+	}
+	if (!fire_xo_held)
+		return;
+
+	fire_xo_held = false;
+	map = fire_vmodem_map();
+	if (!map)
+		return;
+	ret = regmap_read(map, FIRE_DCXO_CW00, &current_sel);
+	if (!ret && (current_sel & FIRE_XO_CEL_MASK) == FIRE_XO_CEL_ENABLE)
+		ret = regmap_update_bits(map, FIRE_DCXO_CW00, FIRE_XO_CEL_MASK,
+					 fire_xo_saved);
+	if (ret)
+		pr_warn("fire-md1: XO_CEL restore failed: %d\n", ret);
+}
+
+void fire_vmodem_boot_begin(struct fire_vmodem_boot *boot, unsigned int profile)
 {
 	struct regmap *map;
 	unsigned int saved;
 	int ret;
 
-	if (!fire_vmodem_hs2)
+	if (!(profile & FIRE_MD_VMODEM) && !READ_ONCE(fire_vmodem_hs2))
 		return;
 	map = fire_vmodem_map();
 	if (!map || md_reg_table[0].reg_vol0 != 750000 ||

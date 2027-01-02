@@ -1128,29 +1128,47 @@ last observed movement between valid samples (zero if unseen), not an
 acknowledgement of the operation. Compare both reports through READY,
 radio service startup, network registration and data.
 
-## Fire VMODEM startup experiment
+## Fire MD1 startup profiles
 
-The current MT6358 driver already programs ELR0 and reads DBG0. The modem
-FSM already holds its VCORE vote across HS2. The supplied working boot
-image had other kernel and ramdisk differences, so the part responsible
-for reaching READY is unconfirmed.
+Build with the usual Fire device config. To allow Magisk to select a
+saved profile before the first MD1 start, add this line once to the
+Fire BoardConfig after the existing BOARD_KERNEL_CMDLINE assignment.
 
-Build a paired boot image with the ROM's existing configuration. To
-enable the VMODEM experiment in one build, append the following to the
-Fire BoardConfig kernel command line.
+    BOARD_KERNEL_CMDLINE += ccci_md_all.fire_md_wait_profile=1
 
-    BOARD_KERNEL_CMDLINE += ccci_md_all.fire_vmodem_hs2=1
+The modem waits up to eight seconds for a profile on its first start
+with that flag. Without it, a Magisk hook that runs after MD1 starts
+will configure the next modem restart. Keep the existing NV partitions.
 
-The experiment applies to MT6768 gen93 with a 750 mV DT request and the
-expected MT6358 regulator selector. It programs the CON1 sleep selector
-during modem startup. At HS1 and at a limited number of boot checks it
-reapplies the existing regulator vote if the programmed active selector
-has fallen below the request. The test restores its CON1 change at
-READY, failure, or after a window of about 1.5 s. A firmware change
-observed at cleanup is left intact. The patch also records the sleep
-selector in md1_boot when the experiment is disabled.
+From an authorized ADB host with root access:
 
-Collect the report with bash scripts/fire-hs2-pair.sh --root after a cold
-boot. Check for VMODEM HS2 test start, the three voltage readings in
-md1_boot, and HS2 READY or HS2 timeout. Compare an enabled boot with a
-default boot on the same handset and keep its own NV partitions.
+    bash scripts/fire-md-profile.sh show
+    bash scripts/fire-md-profile.sh set 31
+    bash scripts/fire-md-profile.sh reset
+
+The vendor modem service handles the reset request. Check dmesg for a
+new "start profile=" line to confirm it actually restarted. For a cold
+boot, run "save 31" before rebooting. This installs a Magisk
+post-fs-data script and writes the selection to /data/adb/fire-md-profile.
+Use "save 0" to return to the baseline on the next boot. On the same
+boot, "set" changes the next MD1 start without overwriting the saved value.
+
+The mask is the sum of the desired switches.
+
+  * 0 baseline
+  * 1 bounded MT6358 VMODEM selector test with the existing 750 mV DT vote
+  * 2 cellular oscillator output XO_CEL
+  * 4 INFRA AES and modem temperature clocks
+  * 8 temporary SPM source clock request during the handshake
+  * 16 report the modemfixed external 32 kHz crystal assumption
+  * 31 all five changes
+
+The legacy fire_vmodem_hs2 flag still enables the VMODEM experiment.
+Leave it disabled when comparing masks. The current regulator already
+writes ELR0 and reads DBG0, and the FSM already holds VCORE through HS2.
+The profile does not select SCP firmware or change the RF RPC ABI.
+
+Collect a fresh report with bash scripts/fire-hs2-pair.sh --root after
+each attempt. Its sysfs and proc snapshots describe the first boot.
+Use dmesg's latest start profile, voltage samples and outcome after an
+in-place reset. Compare against a baseline boot on the same handset.

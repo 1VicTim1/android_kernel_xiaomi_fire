@@ -165,12 +165,24 @@ unsigned int ccci_get_ap_plat(void);
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_SPMI_MTK_PMIF)
 extern void spmi_dump_pmif_record_reg(void);
 #endif
+#define FIRE_MD_VMODEM	BIT(0)
+#define FIRE_MD_XO_CEL	BIT(1)
+#define FIRE_MD_INFRA	BIT(2)
+#define FIRE_MD_SPM	BIT(3)
+#define FIRE_MD_RTC	BIT(4)
+#define FIRE_MD_PROFILE_MASK GENMASK(4, 0)
+
+void fire_md_clocks_start(unsigned int profile);
+void fire_md_clocks_stop(void);
+void fire_md_startup_spm_end(void);
+bool fire_md_platform(void);
+
 struct fire_vmodem_boot {
 	unsigned int saved_sleep;
 	bool active;
 };
 
-void fire_vmodem_boot_begin(struct fire_vmodem_boot *boot);
+void fire_vmodem_boot_begin(struct fire_vmodem_boot *boot, unsigned int profile);
 void fire_vmodem_boot_refresh(struct fire_vmodem_boot *boot);
 void fire_vmodem_boot_end(struct fire_vmodem_boot *boot);
 void md1_log_boot_voltage(const char *stage, bool final);

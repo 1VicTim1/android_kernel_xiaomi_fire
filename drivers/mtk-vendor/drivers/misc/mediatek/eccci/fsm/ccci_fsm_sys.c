@@ -3,6 +3,8 @@
  * Copyright (C) 2016 MediaTek Inc.
  */
 #include <linux/kobject.h>
+#include <linux/capability.h>
+#include "md_sys1_platform.h"
 #include "ccci_fsm_internal.h"
 #include "ccci_fsm_sys.h"
 #include "port_rpc.h"
@@ -89,9 +91,32 @@ CCCI_ATTR(ecid, 0444, &port_rpc_ecid_show, NULL);
 
 CCCI_ATTR(mdee, 0444, &ccci_mdee_info_show, NULL);
 
+static ssize_t fire_md_reset_store(const char *buf, size_t count)
+{
+	enum MD_STATE state;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!fire_md_platform())
+		return -EOPNOTSUPP;
+	if (!sysfs_streq(buf, "1"))
+		return -EINVAL;
+	state = ccci_fsm_get_md_state();
+	if (state != READY && state != EXCEPTION)
+		return -EBUSY;
+
+	/* Use the vendor monitor path, as for an MD watchdog restart. */
+	ret = fsm_monitor_send_message(CCCI_MD_MSG_RESET_REQUEST, 0);
+	return ret < 0 ? ret : count;
+}
+
+CCCI_ATTR(fire_md_reset, 0200, NULL, fire_md_reset_store);
+
 /* Sys -- Add to group */
 static struct attribute *ccci_default_attrs[] = {
 	&ccci_attr_mdee.attr,
+	&ccci_attr_fire_md_reset.attr,
 #if IS_ENABLED(CONFIG_MTK_ECCCI_DEBUG_LOG)
 	&ccci_attr_ecid.attr,
 #endif
