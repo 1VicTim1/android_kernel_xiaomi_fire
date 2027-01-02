@@ -14,6 +14,7 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/usb/role.h>
 #include <linux/usb/usb_phy_generic.h>
 #include "musb_core.h"
@@ -276,6 +277,38 @@ static int mtk_musb_set_mode(struct musb *musb, u8 mode)
 #if IS_BUILTIN(CONFIG_USB_MUSB_MEDIATEK) && IS_BUILTIN(CONFIG_FIRE_CHARGER)
 static DEFINE_MUTEX(mt6768_port_lock);
 static struct musb *mt6768_port;
+
+/* A missed DISCONNECT leaves the gadget enumerated and blocks BC1.2.
+ * The charger has already seen PG and VBUS_GD low twice. Recheck the
+ * controller under the same lock as RESET in case a host reconnected.
+ */
+void mt6768_musb_check_unplug(void)
+{
+	struct musb *musb;
+
+	guard(mutex)(&mt6768_port_lock);
+	musb = mt6768_port;
+	if (!musb)
+		return;
+	scoped_guard(spinlock_irqsave, &musb->lock) {
+		if (musb->g.speed == USB_SPEED_UNKNOWN)
+			return;
+	}
+	if (pm_runtime_get_if_active(musb->controller) <= 0)
+		return;
+
+	scoped_guard(spinlock_irqsave, &musb->lock) {
+		if (musb->port_mode == MUSB_PERIPHERAL && !musb->is_host &&
+		    musb_get_state(musb) == OTG_STATE_B_PERIPHERAL &&
+		    musb->g.speed != USB_SPEED_UNKNOWN &&
+		    !(musb_readb(musb->mregs, MUSB_DEVCTL) & MUSB_DEVCTL_VBUS) &&
+		    !(musb_readb(musb->mregs, MUSB_INTRUSB) & MUSB_INTR_RESET)) {
+			dev_info(musb->controller, "recovering missed USB disconnect\n");
+			musb_g_disconnect(musb);
+		}
+	}
+	pm_runtime_put(musb->controller);
+}
 
 /* Serialize the switch with RESET. A suspended gadget also retains its speed. */
 int mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2)

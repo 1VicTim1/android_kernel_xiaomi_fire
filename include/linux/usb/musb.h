@@ -129,7 +129,9 @@ static inline int musb_mailbox(enum musb_vbus_id_status status)
 
 #if IS_BUILTIN(CONFIG_USB_MUSB_MEDIATEK) && IS_BUILTIN(CONFIG_FIRE_CHARGER)
 int mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2);
+void mt6768_musb_check_unplug(void);
 #else
+static inline void mt6768_musb_check_unplug(void) { }
 static inline int mt6768_musb_route_bc12(unsigned int cb1, unsigned int cb2)
 {
 	return -ENODEV;

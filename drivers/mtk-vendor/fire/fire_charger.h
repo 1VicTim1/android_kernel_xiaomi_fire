@@ -41,7 +41,9 @@ struct i2c_client;
 int fire_pd_start(struct i2c_client *client, struct fire_pd **result);
 void fire_pd_stop(struct fire_pd *pd);
 void fire_pd_read(struct fire_charger_state *st);
+void fire_pd_check_unplug(void);
 #else
+static inline void fire_pd_check_unplug(void) { }
 static inline void fire_pd_read(struct fire_charger_state *st) { }
 #endif
 

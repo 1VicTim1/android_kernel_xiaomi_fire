@@ -3,6 +3,7 @@
 #include <linux/gpio.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
+#include <linux/mutex.h>
 #include <linux/of_gpio.h>
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
@@ -10,6 +11,7 @@
 #include <linux/regmap.h>
 #include <linux/usb/pd.h>
 #include <linux/usb/tcpci.h>
+#include <linux/usb/tcpm.h>
 #include "fire_charger.h"
 
 #define FIRE_PSY "tcpm-source-psy-fire-pd"
@@ -22,6 +24,36 @@ struct fire_pd {
 	int irq;
 	bool wake_irq;
 };
+
+static DEFINE_MUTEX(fire_pd_lock);
+static struct fire_pd *fire_port;
+
+/* Android sees TCPM as a second USB supply. If the charger sees no
+ * input but TCPM still reports a sink, check the TCPC independently.
+ * Let TCPM reread the pin and handle a missed alert or a quick replug.
+ */
+void fire_pd_check_unplug(void)
+{
+	struct power_supply *psy;
+	union power_supply_propval online;
+	unsigned int status;
+	bool stale;
+
+	guard(mutex)(&fire_pd_lock);
+	if (!fire_port)
+		return;
+	psy = power_supply_get_by_name(FIRE_PSY);
+	if (!psy)
+		return;
+	stale = !power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE, &online) &&
+		online.intval;
+	power_supply_put(psy);
+	if (stale && !regmap_read(fire_port->data.regmap, TCPC_POWER_STATUS, &status) &&
+	    !(status & TCPC_POWER_STATUS_VBUS_PRES)) {
+		pr_info_ratelimited("fire-pd: VBUS absent while TCPM online, resampling\n");
+		tcpm_vbus_change(tcpci_get_tcpm_port(fire_port->port));
+	}
+}
 
 static const u32 sink_pdos[] = {
 	PDO_FIXED(5000, 2000, PDO_FIXED_USB_COMM),
@@ -153,6 +185,8 @@ int fire_pd_start(struct i2c_client *client, struct fire_pd **result)
 	if (!pd->wake_irq)
 		dev_warn(dev, "TCPM alert cannot wake system\n");
 	*result = pd;
+	scoped_guard(mutex, &fire_pd_lock)
+		fire_port = pd;
 	fire_charger_pd_changed();
 	dev_info(dev, "TCPM fixed sink 5V/9V up to 2A, IRQ %d\n", pd->irq);
 	return 0;
@@ -167,6 +201,8 @@ nodes:
 
 void fire_pd_stop(struct fire_pd *pd)
 {
+	scoped_guard(mutex, &fire_pd_lock)
+		fire_port = NULL;
 	power_supply_unreg_notifier(&pd->nb);
 	if (pd->wake_irq)
 		disable_irq_wake(pd->irq);

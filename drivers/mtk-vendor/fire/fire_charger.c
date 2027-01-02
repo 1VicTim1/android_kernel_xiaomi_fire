@@ -79,6 +79,8 @@ static struct {
 	struct fire_charger_state st;
 	struct wakeup_source *ws;
 	unsigned long next_dump;
+	unsigned long unplug_after;
+	bool unplug_pending;
 	unsigned int retries;
 	atomic_t irq_pending, new_attach;
 	bool bc12_available;
@@ -349,6 +351,18 @@ static int fire_apply_budget(struct fire_charger_state *st, bool pg,
 	unsigned int reg;
 	int input, charge, ret;
 
+	/* A confirmed adapter can be used again after cooling. Never rearm
+	 * a failed negotiation, a fault or a voltage collapse this way.
+	 */
+	if (!attach && fire_chg.hv_active && st->online && pg &&
+	    !st->faults && !st->pd && !st->typec_rp && st->vbus_type == 4 &&
+	    fire_9v(st) && (zone == FIRE_WARM || zone == FIRE_HOT)) {
+		ret = fire_hv_release(true);
+		if (ret)
+			return ret;
+		fire_chg.hv_tried = false;
+		fire_chg.hv_after = jiffies + 3 * HZ;
+	}
 	ret = fire_hv_update(st, fast, attach);
 	if (ret)
 		return ret;
@@ -478,31 +492,47 @@ static void fire_chg_update(void)
 	enum fire_zone zone;
 
 	if (regmap_read(fire_chg.map, REG0B, &r0b) ||
-	    regmap_read(fire_chg.map, REG0C, &r0c) ||
-	    regmap_read(fire_chg.map, REG0E, &r0e) ||
-	    regmap_read(fire_chg.map, REG11, &r11) ||
-	    regmap_read(fire_chg.map, REG12, &r12)) {
-		/* Do not leave an elevated budget on unreadable charger status. */
-		fire_fallback();
-		mutex_lock(&fire_chg_lock);
-		fire_chg.st.input_limit_ma = 0;
-		fire_chg.st.hvdcp = false;
-		mutex_unlock(&fire_chg_lock);
-		fire_chg_notify("usb");
-		return;
+	    regmap_read(fire_chg.map, REG11, &r11)) {
+		fire_chg.unplug_pending = false;
+		goto unreadable;
 	}
 
-	dpm = regmap_read(fire_chg.map, REG13, &r13) ? -1 : (int)r13;
 	st.vbus_type = FIELD_GET(REG0B_VBUS_STAT, r0b);
-	st.chrg_stat = FIELD_GET(REG0B_CHRG_STAT, r0b);
 	st.online = st.vbus_type != 7 &&
 		    ((r0b & REG0B_PG_STAT) || (r11 & REG11_VBUS_GD));
+	st.vbus_mv = st.online ? 2600 + 100 * FIELD_GET(REG11_VBUSV, r11) : 0;
+	power_good = (r0b & REG0B_PG_STAT) && (r11 & REG11_VBUS_GD);
+	if (st.online || st.vbus_type == 7) {
+		fire_chg.unplug_pending = false;
+	} else if (!fire_chg.unplug_pending) {
+		fire_chg.unplug_pending = true;
+		fire_chg.unplug_after = jiffies + HZ;
+	} else if (time_after_eq(jiffies, fire_chg.unplug_after)) {
+		mt6768_musb_check_unplug();
+		fire_pd_check_unplug();
+	}
+	/* A failed ADC read must not hide a valid unplug or keep fire-usb
+	 * awake. Publish an empty snapshot only with confirmed absent VBUS.
+	 */
+	if (regmap_read(fire_chg.map, REG0C, &r0c) ||
+	    regmap_read(fire_chg.map, REG0E, &r0e) ||
+	    regmap_read(fire_chg.map, REG12, &r12)) {
+		if (st.online)
+			goto unreadable;
+		fire_fallback();
+		dpm = -1;
+		temp = -1000;
+		zone = FIRE_NO_TEMP;
+		cable = !fire_chg.ready || fire_chg.st.online;
+		attach = cable;
+		goto publish;
+	}
+	dpm = regmap_read(fire_chg.map, REG13, &r13) ? -1 : (int)r13;
+	st.chrg_stat = FIELD_GET(REG0B_CHRG_STAT, r0b);
 	st.faults = r0c;
 	st.vbat_mv = 2304 + 20 * FIELD_GET(REG0E_BATV, r0e);
-	st.vbus_mv = st.online ? 2600 + 100 * FIELD_GET(REG11_VBUSV, r11) : 0;
 	st.ichg_ma = 50 * FIELD_GET(REG12_ICHGR, r12);
 
-	power_good = (r0b & REG0B_PG_STAT) && (r11 & REG11_VBUS_GD);
 	mutex_lock(&fire_chg_lock);
 	if (!st.online || time_after_eq(jiffies, fire_chg.rp_until))
 		fire_chg.high_rp = false;
@@ -524,6 +554,7 @@ static void fire_chg_update(void)
 		st.input_limit_ma = 0;
 		st.hvdcp = false;
 	}
+publish:
 	usb_changed = cable || st.pd != fire_chg.st.pd ||
 		      st.hvdcp != fire_chg.st.hvdcp ||
 		      st.contract_mv != fire_chg.st.contract_mv ||
@@ -540,8 +571,9 @@ static void fire_chg_update(void)
 		pr_info("fire-charger: online %d type %u stat %u vbus %d mV ichg %d mA iinlim %d mA fault %#x\n",
 			st.online, st.vbus_type, st.chrg_stat, st.vbus_mv,
 			st.ichg_ma, st.input_limit_ma, st.faults);
-		pr_info("fire-charger: PD=%d contract=%dmV/%dmA HVDCP=%d zone=%d charge_limit=%dmA\n",
-			st.pd, st.contract_mv, st.contract_ma, st.hvdcp, zone, st.charge_limit_ma);
+		pr_info("fire-charger: PD=%d contract=%dmV/%dmA HVDCP=%d zone=%d temp_dc=%d charge_limit=%dmA reg0b=%#x reg11=%#x dpm=%d\n",
+			st.pd, st.contract_mv, st.contract_ma, st.hvdcp, zone,
+			temp, st.charge_limit_ma, r0b, r11, dpm);
 		if (!regmap_bulk_read(fire_chg.map, 0, regs, sizeof(regs)))
 			pr_debug("fire-charger: regs %*ph\n", (int)sizeof(regs), regs);
 		fire_chg.next_dump = jiffies + 60 * HZ;
@@ -616,6 +648,17 @@ static void fire_chg_update(void)
 		pr_info_ratelimited("fire-charger: BC1.2 type=%u ret=%d left=%u REG0B=%#x REG11=%#x\n",
 				    st.vbus_type, ret, fire_chg.bc12_left, r0b, r11);
 	}
+	return;
+
+unreadable:
+	fire_fallback();
+	mutex_lock(&fire_chg_lock);
+	fire_chg.st.input_limit_ma = 0;
+	fire_chg.st.hvdcp = false;
+	fire_chg.st.chrg_stat = 0;
+	mutex_unlock(&fire_chg_lock);
+	fire_chg_notify("usb");
+	fire_chg_notify("battery");
 }
 
 static void fire_chg_work(struct work_struct *work)

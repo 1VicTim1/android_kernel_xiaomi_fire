@@ -15,7 +15,7 @@ static enum fire_zone fire_zone_next(enum fire_zone old, int dc, bool valid)
 		return FIRE_COLD;
 	if (dc >= 450 || (old == FIRE_HOT && dc > 430))
 		return FIRE_HOT;
-	if (dc >= 420 || (old == FIRE_WARM && dc > 400))
+	if (dc >= 420 || ((old == FIRE_WARM || old == FIRE_HOT) && dc > 400))
 		return FIRE_WARM;
 	if (dc < 150)
 		return FIRE_COOL;
