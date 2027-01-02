@@ -195,7 +195,7 @@ static u32 fire_sram_for(u32 vproc)
 static int fire_buck_set(int b, u32 target, int vproc)
 {
 	const struct fire_buck *bk = &fire_bucks[b];
-	int vsram, ret;
+	int vsram, ret, step;
 
 	target = min_t(u32, target, VPROC_MAX);
 	/*
@@ -205,7 +205,11 @@ static int fire_buck_set(int b, u32 target, int vproc)
 	if (fire.sram_track[b])
 		return fire_volt_write_from(bk->vsel, bk->da_vsel, 0, target, vproc);
 
-	for (;;) {
+	/*
+	 * Allow for both rails to settle, but bound retries if a PMIC
+	 * readback keeps reverting between verified steps.
+	 */
+	for (step = 0; step < 16; step++) {
 		vsram = fire_volt_read(bk->sram_da_vsel, 8);
 		if (vproc < 0 || vsram < 0)
 			return -EIO;
@@ -242,6 +246,10 @@ static int fire_buck_set(int b, u32 target, int vproc)
 			return ret;
 		vproc = fire_volt_read(bk->da_vsel, 0);
 	}
+
+	pr_err_ratelimited("fire-pm: buck %d failed to settle at %u (VPROC %d)\n",
+			   b, target, vproc);
+	return -ETIMEDOUT;
 }
 
 /* DVFS */
