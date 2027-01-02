@@ -158,6 +158,7 @@ enum drm_kernel_pm_status {
 	KERNEL_SHUTDOWN,
 };
 struct mtk_drm_kernel_pm {
+	struct task_struct *helper_task; /* synchronous DRM suspend/resume */
 	bool shutdown;
 	struct notifier_block nb;	/* Kernel suspend and resume event */
 	struct mutex lock;		/* To block any request after kernel suspend */

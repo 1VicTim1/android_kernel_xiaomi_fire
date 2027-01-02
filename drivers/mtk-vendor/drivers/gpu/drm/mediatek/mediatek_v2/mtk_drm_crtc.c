@@ -2779,6 +2779,9 @@ int mtk_drm_aod_setbacklight(struct drm_crtc *crtc, unsigned int level)
 	struct mtk_crtc_state *crtc_state;
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
 
+	if (atomic_read(&priv->kernel_pm.status) != KERNEL_PM_RESUME)
+		return -EBUSY;
+
 	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
 
 	crtc_state = to_mtk_crtc_state(crtc->state);
@@ -13562,14 +13565,11 @@ static void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
-	int ret = 0;
 
 	if (get) {
-		DDPMSG("Enabling CRTC wakelock\n");
-		ret = wait_event_interruptible(priv->kernel_pm.wq,
-				atomic_read(&priv->kernel_pm.status) != KERNEL_PM_SUSPEND);
-		if (unlikely(ret != 0))
-			DDPMSG("%s kernel_pm wait queue woke up accidently\n", __func__);
+		/* The caller holds the CRTC lock, including on DRM resume.
+		 * Finish in-flight work without waiting for PM_POST_SUSPEND.
+		 */
 		__pm_stay_awake(mtk_crtc->wk_lock);
 		atomic_inc(&priv->kernel_pm.wakelock_cnt);
 	} else {

@@ -2145,6 +2145,15 @@ static int mtk_atomic_commit(struct drm_device *drm,
 	struct drm_crtc_state *new_crtc_state = NULL;
 	struct mtk_crtc_state *mtk_crtc_state = NULL;
 
+	/*
+	 * DRM already holds modeset locks here. PM_POST_SUSPEND cannot run
+	 * until both helper commits finish, so waiting for it deadlocks the
+	 * PM callback or a concurrent commit holding those same locks.
+	 */
+	if (atomic_read(&private->kernel_pm.status) == KERNEL_PM_SUSPEND &&
+	    READ_ONCE(private->kernel_pm.helper_task) != current)
+		return -EBUSY;
+
 	DDP_PROFILE("[PROFILE] %s+\n", __func__);
 	cpu_hotplug_disable();
 
@@ -2193,14 +2202,6 @@ static int mtk_atomic_commit(struct drm_device *drm,
 
 	DDPINFO("%s step1,pm_status :%d\n", __func__,
 		atomic_read(&private->kernel_pm.status));
-
-	/* block atomic commit till kernel resume */
-	ret = wait_event_interruptible(private->kernel_pm.wq,
-			atomic_read(&private->kernel_pm.status) != KERNEL_PM_SUSPEND);
-	DDPINFO("%s step2,pm_status :%d\n", __func__,
-		atomic_read(&private->kernel_pm.status));
-	if (unlikely(ret != 0))
-		DDPMSG("%s kernel_pm wait queue woke up accidently\n", __func__);
 
 	/* for shutdown case, crtc active state is not allowed */
 	if (unlikely(atomic_read(&private->kernel_pm.status) == KERNEL_SHUTDOWN)) {
@@ -12033,10 +12034,13 @@ static void mtk_drm_shutdown(struct platform_device *pdev)
 	if (drm) {
 		/* skip all next atomic commit */
 		atomic_set(&private->kernel_pm.status, KERNEL_SHUTDOWN);
+		wake_up_interruptible_all(&private->kernel_pm.wq);
+		dev_info(&pdev->dev, "fire-pm: DRM shutdown begin\n");
 		DDPMSG("%s status(%d)\n", __func__, atomic_read(&private->kernel_pm.status));
 		mtk_drm_pm_ctrl(private, DISP_PM_GET);
 		// ret = mtk_vidle_force_power_ctrl_by_cpu(true);
 		drm_atomic_helper_shutdown(drm);
+		dev_info(&pdev->dev, "fire-pm: DRM shutdown complete\n");
 		// if (!ret)
 		// 	ret = mtk_vidle_force_power_ctrl_by_cpu(false);
 		// else if (ret < 0)
@@ -12093,7 +12097,9 @@ static int mtk_drm_sys_suspend(struct device *dev)
 	//DDPMSG("%s\n");
 	drm_kms_helper_poll_disable(drm);
 
+	WRITE_ONCE(private->kernel_pm.helper_task, current);
 	state = drm_atomic_helper_suspend(drm);
+	WRITE_ONCE(private->kernel_pm.helper_task, NULL);
 	if (IS_ERR(state)) {
 		drm_kms_helper_poll_enable(drm);
 		dev_err(dev, "fire-pm: DRM suspend failed: %ld\n", PTR_ERR(state));
@@ -12125,7 +12131,9 @@ static int mtk_drm_sys_resume(struct device *dev)
 	}
 
 	/* The helper consumes the saved state even on a failed commit. */
+	WRITE_ONCE(private->kernel_pm.helper_task, current);
 	ret = drm_atomic_helper_resume(drm, private->suspend_state);
+	WRITE_ONCE(private->kernel_pm.helper_task, NULL);
 	private->suspend_state = NULL;
 	drm_kms_helper_poll_enable(drm);
 	if (ret) {
