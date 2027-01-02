@@ -35,6 +35,7 @@
 #include "ccci_core.h"
 #include "modem_sys.h"
 #include "md_sys1_platform.h"
+#include "ccci_auxadc.h"
 #include "modem_secure_base.h"
 #include "modem_reg_base.h"
 #include "ap_md_reg_dump.h"
@@ -1270,6 +1271,9 @@ static int md_start_platform(struct ccci_modem *md)
 	fire_map_spm(&md->plat_dev->dev);
 	fire_map_boot_status(&md->plat_dev->dev);
 	md1_pmic_setting_init(md->plat_dev);
+	/* Capture the inherited selector before CCCI programs VMODEM. */
+	if (ap_plat_info == 6768)
+		md1_log_boot_voltage("pre-power", false);
 
 	if (ap_plat_info == 6989)
 		dpsw_io_remap();
@@ -2064,6 +2068,13 @@ void md1_log_boot_voltage(const char *stage, bool final)
 			       sizeof(fire_first_boot) - fire_used,
 			       "%lld %s active_uV=%d programmed_uV=%d enabled=%d spm_level=%d asleep=%d%s\n",
 			       us, stage, active_uv, target_uv, enabled, spm, asleep, status);
+	if (!strcmp(stage, "pre-power") || !strcmp(stage, "HS1"))
+		fire_used += scnprintf(fire_first_boot + fire_used,
+				       sizeof(fire_first_boot) - fire_used,
+				       "%s request_uV=%lu..%lu adc_ch=%d raw=%d mV=%d\n",
+				       stage, md_reg_table[0].reg_vol0,
+				       md_reg_table[0].reg_vol1, ccci_get_adc_num(),
+				       ccci_get_adc_val(), ccci_get_adc_mV());
 	fire_complete = final;
 }
 

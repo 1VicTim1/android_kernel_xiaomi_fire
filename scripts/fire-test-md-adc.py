@@ -48,11 +48,13 @@ struct chan {int channel;} channel={2};
 struct iio_channel {struct chan *channel;} mdchan={&channel};
 #define iio_channel_get(dev,n) (&mdchan)
 #define iio_channel_release(c) ((void)0)
-static int adc_val, adc_mV, adc_num;
+static int adc_val, adc_mV, adc_num, timeouts, delays;
+#define msleep(ms) do { assert((ms)==20); delays++; } while (0)
 """
 code += adc[adc.index("static int mt6577_auxadc_calibrate"):adc.index("static inline void mt6577_auxadc_mod_reg")]
 code += r"""
 static int iio_read_channel_raw(struct iio_channel *c,int *out) {
+    if(timeouts>0) { timeouts--; return -ETIMEDOUT; }
     if(sample<0) return sample;
     *out=mt6577_auxadc_calibrate(&chip,sample);
     return 1;
@@ -82,8 +84,15 @@ int main(void) {
             assert(adc_mV==adc_val*1500/4096);
         }
     }
+    assert(!delays);
+    chip.dev_comp->sample_data_cali=0;
+    chip.gain_error=chip.offset_error=0;
+    sample=1024; timeouts=2;
+    assert(!ccci_get_adc_info(NULL) && delays==2 && adc_mV==375);
+    delays=0; sample=-EINVAL;
+    assert(ccci_get_adc_info(NULL)==-EINVAL && !delays);
     sample=-ETIMEDOUT;
-    assert(ccci_get_adc_info(NULL)==-ETIMEDOUT);
+    assert(ccci_get_adc_info(NULL)==-ETIMEDOUT && delays==2 && adc_val==1024);
 }
 """
 with tempfile.TemporaryDirectory() as tmp:
@@ -91,4 +100,4 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["cc", "-Wall", "-Werror", "-x", "c", "-", "-o", exe],
                    input=code, text=True, check=True)
     subprocess.run([exe], check=True)
-print("PASS: MD ADC codes, signed trim, saturation, deferred probe and read errors")
+print("PASS: MD ADC codes, signed trim, saturation, deferred probe and bounded read retries")

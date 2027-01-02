@@ -5,6 +5,7 @@
 
 /* fire: built in next to ccci_core, which owns ccci_debug_enable */
 #define ccci_debug_enable ccci_debug_enable_auxadc
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -39,7 +40,7 @@ unsigned int ccci_debug_enable = CCCI_LOG_LEVEL;
 static int ccci_get_adc_info(struct device *dev)
 {
 	struct iio_channel *md_channel;
-	int ret, val, num;
+	int ret, val, num, attempt;
 
 	md_channel = iio_channel_get(dev, "md-channel");
 	if (IS_ERR(md_channel))
@@ -50,7 +51,16 @@ static int ccci_get_adc_info(struct device *dev)
 	 * from the same sample instead of reconstructing a code from mV.
 	 */
 	num = md_channel->channel->channel;
-	ret = iio_read_channel_raw(md_channel, &val);
+	/* A single cold-start timeout otherwise leaves BOOT_INFO and RF
+	 * RPCs using the invalid sample for the lifetime of the kernel.
+	 */
+	for (attempt = 0; attempt < 3; attempt++) {
+		if (attempt)
+			msleep(20);
+		ret = iio_read_channel_raw(md_channel, &val);
+		if (ret != -ETIMEDOUT && ret != -EAGAIN)
+			break;
+	}
 	iio_channel_release(md_channel);
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "MD ADC sample failed\n");
