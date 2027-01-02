@@ -13,6 +13,8 @@ struct fire_charger_state {
 	unsigned int faults;
 	int input_limit_ma; /* REG00 readback, zero when unavailable */
 	int vbat_mv, vbus_mv, ichg_ma;
+	int taper_mv; /* filtered VBAT for current limits only */
+	bool near_full;
 };
 
 #if IS_ENABLED(CONFIG_FIRE_CHARGER)

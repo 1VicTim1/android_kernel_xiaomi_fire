@@ -22,11 +22,23 @@ static enum fire_zone fire_zone_next(enum fire_zone old, int dc, bool valid)
 	return FIRE_NORMAL;
 }
 
+#define FIRE_FAST_STOP_MV	4400
+#define FIRE_FAST_RESUME_MV	4300
+
+/* Restrict immediately, relax slowly. Never filter the safety checks. */
+static int fire_taper_ma(int mv, int start_mv, int ceiling)
+{
+	int span = FIRE_FAST_STOP_MV - start_mv;
+
+	return 500 + (ceiling - 500) * clamp(FIRE_FAST_STOP_MV - mv, 0, span) / span;
+}
+
 static bool fire_fast_ok(const struct fire_charger_state *st, enum fire_zone zone,
 			 bool pg)
 {
 	return zone == FIRE_NORMAL && pg && st->online && !st->faults &&
-	       st->vbat_mv >= 3200 && st->vbat_mv < 4400 && st->chrg_stat != 3;
+	       st->vbat_mv >= 3200 && st->vbat_mv < FIRE_FAST_STOP_MV &&
+	       !st->near_full && st->chrg_stat != 3;
 }
 
 static bool fire_hv_candidate(const struct fire_charger_state *st)

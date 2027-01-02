@@ -73,6 +73,10 @@ static struct {
 	int usb_ma, usb_ichg, ac_ma, ac_ichg;
 	bool ac_valid, routed, hv_tried, hv_active, paused;
 	unsigned long hv_after, hv_until, temp_until, ramp_after;
+	unsigned long vbat_after;
+	int taper_mv;
+	unsigned int low_samples;
+	bool near_full;
 	enum fire_zone zone;
 	int temp_dc;
 	struct delayed_work work;
@@ -351,12 +355,12 @@ static int fire_apply_budget(struct fire_charger_state *st, bool pg,
 	unsigned int reg;
 	int input, charge, ret;
 
-	/* A confirmed adapter can be used again after cooling. Never rearm
+	/* A confirmed adapter can be used again after cooling or taper. Never rearm
 	 * a failed negotiation, a fault or a voltage collapse this way.
 	 */
 	if (!attach && fire_chg.hv_active && st->online && pg &&
 	    !st->faults && !st->pd && !st->typec_rp && st->vbus_type == 4 &&
-	    fire_9v(st) && (zone == FIRE_WARM || zone == FIRE_HOT)) {
+	    fire_9v(st) && (zone == FIRE_WARM || zone == FIRE_HOT || st->near_full)) {
 		ret = fire_hv_release(true);
 		if (ret)
 			return ret;
@@ -369,6 +373,7 @@ static int fire_apply_budget(struct fire_charger_state *st, bool pg,
 	waiting = fire_chg.routed && !fire_chg.hv_active;
 	elevated = st->hvdcp || (st->pd && st->contract_mv == 9000 && fire_9v(st));
 	input = fire_input_ma(st, pg, fast, waiting, fire_chg.usb_ma, fire_chg.ac_ma);
+	input = min(input, fire_taper_ma(st->taper_mv, 4260, 2000));
 	step = time_after_eq(jiffies, fire_chg.ramp_after) || attach;
 	input = fire_ramp_ma(input, attach ? 500 : fire_chg.st.input_limit_ma, dpm, step);
 	if (step)
@@ -376,7 +381,9 @@ static int fire_apply_budget(struct fire_charger_state *st, bool pg,
 	if (input < 100)
 		blocked = true;
 	charge = fast && input >= 1500 ? fire_chg.ac_ichg : fire_chg.usb_ichg;
-	if (zone != FIRE_NORMAL || waiting || st->faults)
+	charge = min(charge, fire_taper_ma(st->taper_mv, 4200, 2300));
+	if (zone != FIRE_NORMAL || waiting || st->faults || st->near_full ||
+	    st->vbat_mv >= FIRE_FAST_STOP_MV)
 		charge = min(charge, 500);
 	if (blocked) {
 		ret = regmap_update_bits(fire_chg.map, REG03, REG03_CHG_CONFIG, 0);
@@ -483,6 +490,43 @@ static void fire_record(const struct fire_charger_state *st, bool change,
 	hist_next = now + 10;
 }
 
+/* REG0E converts once a second in 20 mV steps. IRQs and PD events can
+ * repeat the same conversion. Count at most one recovery sample per
+ * second and never clear a high reading on a contract change.
+ */
+static void fire_track_vbat(struct fire_charger_state *st, bool pg)
+{
+	int mv = st->vbat_mv;
+	bool low = pg && !st->faults && st->chrg_stat != 3 &&
+		   mv >= 3200 && mv <= FIRE_FAST_RESUME_MV;
+
+	if (!st->online) {
+		fire_chg.taper_mv = 0;
+		fire_chg.low_samples = 0;
+		fire_chg.near_full = false;
+		return;
+	}
+	if (mv >= FIRE_FAST_STOP_MV)
+		fire_chg.near_full = true;
+	if (!low)
+		fire_chg.low_samples = 0;
+	if (mv > fire_chg.taper_mv || mv >= FIRE_FAST_STOP_MV) {
+		fire_chg.taper_mv = min(mv, FIRE_FAST_STOP_MV);
+		fire_chg.vbat_after = jiffies + HZ;
+	} else if (time_after_eq(jiffies, fire_chg.vbat_after)) {
+		fire_chg.vbat_after = jiffies + HZ;
+		if (fire_chg.near_full && low) {
+			fire_chg.low_samples++;
+			if (fire_chg.low_samples >= 3)
+				fire_chg.near_full = false;
+		}
+		if (!fire_chg.near_full)
+			fire_chg.taper_mv = max(mv, fire_chg.taper_mv - 10);
+	}
+	st->near_full = fire_chg.near_full;
+	st->taper_mv = fire_chg.taper_mv;
+}
+
 static void fire_chg_update(void)
 {
 	struct fire_charger_state st = {};
@@ -519,6 +563,7 @@ static void fire_chg_update(void)
 	    regmap_read(fire_chg.map, REG12, &r12)) {
 		if (st.online)
 			goto unreadable;
+		fire_track_vbat(&st, false);
 		fire_fallback();
 		dpm = -1;
 		temp = -1000;
@@ -532,6 +577,7 @@ static void fire_chg_update(void)
 	st.faults = r0c;
 	st.vbat_mv = 2304 + 20 * FIELD_GET(REG0E_BATV, r0e);
 	st.ichg_ma = 50 * FIELD_GET(REG12_ICHGR, r12);
+	fire_track_vbat(&st, power_good);
 
 	mutex_lock(&fire_chg_lock);
 	if (!st.online || time_after_eq(jiffies, fire_chg.rp_until))
@@ -651,6 +697,7 @@ publish:
 	return;
 
 unreadable:
+	fire_chg.low_samples = 0;
 	fire_fallback();
 	mutex_lock(&fire_chg_lock);
 	fire_chg.st.input_limit_ma = 0;
