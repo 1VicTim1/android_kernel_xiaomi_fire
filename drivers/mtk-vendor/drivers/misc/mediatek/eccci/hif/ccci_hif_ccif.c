@@ -497,8 +497,16 @@ struct ccif_boot_packet {
 static DEFINE_SPINLOCK(ccif_boot_lock);
 static struct ccif_boot_packet ccif_boot_tail[4][2];
 
-/* Keep transport metadata and numeric SIM/DT replies only. */
+/* Only scalar protocol metadata, no file names or data buffers. */
 #define FIRE_TRACE_NR 512
+struct fire_detail {
+	u32 value;
+	s32 status;
+	u8 kind, index, type, argc;
+};
+
+enum { FIRE_EINT, FIRE_DTSI, FIRE_FS_HEADER, FIRE_UNKNOWN };
+
 struct fire_request {
 	u64 us;
 	u32 id, len, rpc_value;
@@ -507,6 +515,7 @@ struct fire_request {
 	u16 seq, op;
 	s16 slot, mask;
 	u8 path, queue, rpc_args;
+	struct fire_detail detail;
 };
 
 #define FIRE_CCIF_SAMPLES 16
@@ -541,6 +550,68 @@ void ccif_hs2_end(const char *outcome)
 	fire_trace.outcome = outcome;
 }
 
+/* Length-prefixed RPC arguments are padded to four bytes. Only inspect
+ * complete fields in the linear head, before the receiving port owns it.
+ */
+static void fire_decode(struct fire_detail *d, const u8 *p, unsigned int len,
+			unsigned int path, u32 word)
+{
+	u32 argc, size, offset;
+	unsigned int i;
+
+	d->kind = FIRE_UNKNOWN;
+	if (path == 1) {
+		/* FS continuation data need not carry an argument header.
+		 * This is a candidate first scalar, not a vendor FS return code.
+		 */
+		if (word == 0xffff1022 && len >= 16 &&
+		    get_unaligned_le32(p + 8) == 4) {
+			argc = get_unaligned_le32(p + 4);
+			if (!argc || argc > 16 || (argc > 1 && len < 20))
+				return;
+			d->kind = FIRE_FS_HEADER;
+			d->argc = argc;
+			d->status = get_unaligned_le32(p + 12);
+			if (argc > 1)
+				d->value = get_unaligned_le32(p + 16);
+		}
+		return;
+	}
+	if (len < 12)
+		return;
+	argc = get_unaligned_le32(p + 4);
+	if (!argc || argc > 6)
+		return;
+	d->argc = argc;
+	size = get_unaligned_le32(p + 8);
+	if (size > len - 12)
+		return;
+	if (word == 0x400e && argc == 1 && size >= 2) {
+		d->kind = FIRE_DTSI;
+		d->type = p[12];
+		d->index = p[13];
+	} else if (word == 0x4005 && argc >= 3) {
+		/* Both MD1-SIMn and MD1_SIMn spellings occur. */
+		if (size >= 8 && (!strncasecmp((const char *)p + 12, "MD1-SIM", 7) ||
+				  !strncasecmp((const char *)p + 12, "MD1_SIM", 7)) &&
+		    p[19] >= '1' && p[19] <= '4')
+			d->index = p[19] - '0';
+		offset = 8;
+		for (i = 0; i < 2; i++) {
+			if (offset > len - 4)
+				return;
+			size = get_unaligned_le32(p + offset);
+			if (size > len - offset - 4)
+				return;
+			offset += 4 + ALIGN(size, 4);
+		}
+		if (offset > len - 8 || get_unaligned_le32(p + offset) != 4)
+			return;
+		d->kind = FIRE_EINT;
+		d->value = get_unaligned_le32(p + offset + 4);
+	}
+}
+
 static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
 {
 	const struct ccci_header *hdr = (const void *)skb->data;
@@ -549,6 +620,7 @@ static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
 	int mask = -1;
 	u32 id, op = 0, rpc_args = 0, rpc_value = 0;
 	s32 rpc_status = 0;
+	struct fire_detail detail = { .kind = FIRE_UNKNOWN };
 	const u8 *p = skb->data + sizeof(*hdr);
 
 	if (!READ_ONCE(fire_recording) || skb_headlen(skb) < sizeof(*hdr))
@@ -581,6 +653,9 @@ static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
 	} else if (skb_headlen(skb) >= sizeof(*hdr) + sizeof(u32)) {
 		u32 word = get_unaligned_le32(p);
 
+		if ((path == 1 && word == 0xffff1022) ||
+		    (path == 2 && (word == 0x4005 || word == 0x400e)))
+			fire_decode(&detail, p, skb_headlen(skb) - sizeof(*hdr), path, word);
 		/* FS continuation packets may not start with an opcode. */
 		if ((word >> 16) == 0 || (word >> 16) == 0xffff)
 			op = word & 0xffff;
@@ -618,7 +693,7 @@ static u32 fire_request_begin(const struct sk_buff *skb, unsigned int queue)
 		.seq = hdr->seq_num, .op = op, .mask = mask,
 		.rpc_args = rpc_args, .rpc_status = rpc_status, .rpc_value = rpc_value,
 		.slot = path < 4 && hdr->reserved < 256 ? (int)hdr->reserved : -1,
-		.path = path, .queue = queue,
+		.path = path, .queue = queue, .detail = detail,
 	};
 	return id;
 }
@@ -652,7 +727,7 @@ static int fire_requests_show(struct seq_file *m, void *unused)
 	seq_printf(m, "first HS1 start_us=%llu outcome=%s total=%u overwritten=%u\n",
 		   snapshot->start_us, snapshot->outcome ?:
 		   (snapshot->start_us ? "waiting" : "no HS1"), snapshot->count, first);
-	seq_puts(m, "id +us path q seq slot op_hex mask_hex bytes rc rpc_status rpc_value_hex\n");
+	seq_puts(m, "id +us path q seq slot op_hex mask_hex bytes rc rpc_status rpc_value_hex detail\n");
 	for (i = first; i < snapshot->count; i++) {
 		const struct fire_request *req = &snapshot->req[i % FIRE_TRACE_NR];
 
@@ -661,9 +736,24 @@ static int fire_requests_show(struct seq_file *m, void *unused)
 			   req->seq, req->slot, req->op, (u8)req->mask,
 			   req->len, req->result);
 		if (req->rpc_args)
-			seq_printf(m, " %d %08x\n", req->rpc_status, req->rpc_value);
+			seq_printf(m, " %d %08x", req->rpc_status, req->rpc_value);
 		else
-			seq_puts(m, " - -\n");
+			seq_puts(m, " - -");
+		switch (req->detail.kind) {
+		case FIRE_EINT:
+			seq_printf(m, " sim=%u,attr=%u", req->detail.index, req->detail.value);
+			break;
+		case FIRE_DTSI:
+			seq_printf(m, " req=%u,index=%u", req->detail.type, req->detail.index);
+			break;
+		case FIRE_FS_HEADER:
+			seq_printf(m, " candidate_argc=%u,first_s32=%d,arg2_len=%u",
+				   req->detail.argc, req->detail.status, req->detail.value);
+			break;
+		default:
+			seq_puts(m, " -");
+		}
+		seq_putc(m, '\n');
 	}
 	kvfree(snapshot);
 	return 0;
@@ -1141,11 +1231,12 @@ static void ccif_retry_boot_tx(struct md_ccif_queue *q)
 static const u8 boot_queues[] = { 0, 1, 4 };
 
 struct fire_ccif_sample {
-	u32 ms, busy, rch;
+	u64 since_hs1_us;
+	u32 ms, busy, rch, valid;
 	unsigned long ctl_rx, ctl_tx, rpc_rx, rpc_tx, fs_rx, fs_tx;
 	bool accessible;
 	struct {
-		u32 rd, wr, tx_rd, tx_wr;
+		u32 rd, wr, tx_rd, tx_wr, tx_change_ms;
 		u64 irq;
 	} q[ARRAY_SIZE(boot_queues)];
 };
@@ -1196,15 +1287,17 @@ static int fire_md1_details_show(struct seq_file *m, void *unused)
 	for (i = 0; i < first + (count > first); i++) {
 		const struct fire_ccif_sample *s = &samples[i];
 
-		seq_printf(m, "sample=%u ms=%u accessible=%d busy=%x rch=%x "
+		seq_printf(m, "sample=%u ms=%u us=%llu accessible=%d busy=%x rch=%x valid=%x "
 			   "ctl=%lu/%lu rpc=%lu/%lu fs=%lu/%lu\n",
-			   i < first ? i + 1 : count, s->ms, s->accessible, s->busy,
-			   s->rch, s->ctl_rx, s->ctl_tx, s->rpc_rx, s->rpc_tx,
+			   i < first ? i + 1 : count, s->ms, s->since_hs1_us,
+			   s->accessible, s->busy,
+			   s->rch, s->valid, s->ctl_rx, s->ctl_tx, s->rpc_rx, s->rpc_tx,
 			   s->fs_rx, s->fs_tx);
 		for (j = 0; j < ARRAY_SIZE(boot_queues); j++)
-			seq_printf(m, "q%u RX=%u/%u TX=%u/%u irq=%llu\n",
+			seq_printf(m, "q%u RX=%u/%u TX=%u/%u irq=%llu last_tx_read_change_ms=%u\n",
 				   boot_queues[j], s->q[j].rd, s->q[j].wr,
-				   s->q[j].tx_rd, s->q[j].tx_wr, s->q[j].irq);
+				   s->q[j].tx_rd, s->q[j].tx_wr, s->q[j].irq,
+				   s->q[j].tx_change_ms);
 	}
 	kfree(samples);
 	return 0;
@@ -1223,6 +1316,7 @@ void ccif_check_hs2(unsigned int elapsed_ms)
 		return;
 
 	cnt = ctrl->traffic_info.logic_ch_pkt_cnt;
+	snap.since_hs1_us = ktime_to_us(ktime_get()) - READ_ONCE(fire_trace.start_us);
 	snap.ctl_rx = READ_ONCE(cnt[CCCI_CONTROL_RX]);
 	snap.ctl_tx = READ_ONCE(cnt[CCCI_CONTROL_TX]);
 	snap.rpc_rx = READ_ONCE(cnt[CCCI_RPC_RX]);
@@ -1242,6 +1336,7 @@ void ccif_check_hs2(unsigned int elapsed_ms)
 
 		if (!rb || rb != q->ringbuf_bak[RB_NORMAL])
 			continue;
+		snap.valid |= BIT(boot_queues[i]);
 		snap.q[i].rd = READ_ONCE(rb->rx_control.read);
 		snap.q[i].wr = READ_ONCE(rb->rx_control.write);
 		snap.q[i].tx_rd = READ_ONCE(rb->tx_control.read);
@@ -1255,6 +1350,12 @@ void ccif_check_hs2(unsigned int elapsed_ms)
 	}
 	scoped_guard(spinlock_irqsave, &ccif_boot_lock) {
 		if (fire_recording) {
+			for (i = 0; i < ARRAY_SIZE(boot_queues); i++) {
+				snap.q[i].tx_change_ms = fire_last.q[i].tx_change_ms;
+				if ((snap.valid & fire_last.valid & BIT(boot_queues[i])) &&
+				    snap.q[i].tx_rd != fire_last.q[i].tx_rd)
+					snap.q[i].tx_change_ms = elapsed_ms;
+			}
 			fire_last = snap;
 			if (fire_detail_count < FIRE_CCIF_SAMPLES)
 				fire_early[fire_detail_count] = snap;
