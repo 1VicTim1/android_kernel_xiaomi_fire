@@ -407,19 +407,6 @@ static int fsm_ccism_init_done_handler(int data)
 }
 
 #ifdef FEATURE_SCP_CCCI_SUPPORT
-static int fsm_sim_type_handler(int data)
-{
-	struct ccci_per_md *per_md_data = ccci_get_per_md_data();
-	if (!per_md_data) {
-		CCCI_ERROR_LOG(-1, FSM, "per_md_data is NULL!\n");
-		return -1;
-	}
-	per_md_data->sim_type = data;
-	return 0;
-}
-#endif
-
-#ifdef FEATURE_SCP_CCCI_SUPPORT
 void fsm_scp_init0(void)
 {
 	enum MD_STATE md_stat = ccci_fsm_get_md_state();
@@ -627,8 +614,6 @@ int fsm_scp_init(struct ccci_fsm_scp *scp_ctl, struct device *dev)
 		fsm_ccism_init_ack_handler);
 	register_ccci_sys_call_back(CCISM_SHM_INIT_DONE,
 		fsm_ccism_init_done_handler);
-
-	register_ccci_sys_call_back(MD_SIM_TYPE, fsm_sim_type_handler);
 
 	return ret;
 }

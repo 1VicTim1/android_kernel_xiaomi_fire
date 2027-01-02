@@ -299,16 +299,9 @@ static int fsm_md_data_ioctl(unsigned int cmd, unsigned long arg)
 #endif
 		break;
 	case CCCI_IOC_GET_SIM_TYPE:
-		if (per_md_data->sim_type == 0xEEEEEEEE)
-			CCCI_BOOTUP_LOG(0, FSM,
-				"md has not send sim type yet(0x%x)",
-				per_md_data->sim_type);
-		else
-			CCCI_BOOTUP_LOG(0, FSM,
-				"md has send sim type(0x%x)",
-				per_md_data->sim_type);
-		ret = put_user(per_md_data->sim_type,
-				(unsigned int __user *)arg);
+		data = READ_ONCE(per_md_data->sim_type);
+		CCCI_BOOTUP_LOG(0, FSM, "CCCI_IOC_GET_SIM_TYPE: 0x%x\n", data);
+		ret = put_user(data, (unsigned int __user *)arg);
 		break;
 	case CCCI_IOC_ENABLE_GET_SIM_TYPE:
 		if (copy_from_user(&data, (void __user *)arg,

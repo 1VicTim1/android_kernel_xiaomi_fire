@@ -260,11 +260,24 @@ static void sys_msg_handler(struct port_t *port, struct sk_buff *skb)
 
 }
 
+/* SIM type belongs to the system port even on builds without an SCP. */
+static int sys_msg_sim_type(int data)
+{
+	struct ccci_per_md *md = ccci_get_per_md_data();
+
+	if (!md)
+		return -ENODEV;
+	WRITE_ONCE(md->sim_type, data);
+	pr_info_once("fire-md1: received SIM type from system port\n");
+	return 0;
+}
+
 static int port_sys_init(struct port_t *port)
 {
 	CCCI_DEBUG_LOG(0, SYS,
 		"kernel port %s is initializing\n", port->name);
 
+	register_ccci_sys_call_back(MD_SIM_TYPE, sys_msg_sim_type);
 	swtp_init();
 	port->skb_handler = &sys_msg_handler;
 	port->private_data = kthread_run(port_kthread_handler, port, "%s",

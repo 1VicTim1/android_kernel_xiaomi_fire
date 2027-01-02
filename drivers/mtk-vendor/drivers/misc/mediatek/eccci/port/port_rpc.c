@@ -411,9 +411,9 @@ int get_eint_attr_DTSVal(const char *name, unsigned int name_len,
 	for (i = 0; i < MD_SIM_MAX; i++) {
 		if ((eint_node_prop.ExistFlag & (1U << i)) == 0)
 			continue;
-		if (!(strncmp(name,
+		if (!(strncasecmp(name,
 			eint_node_prop.map_name_for_md[i].node_name, name_len))
-			|| !(strncmp(name,
+			|| !(strncasecmp(name,
 			eint_node_prop.name[i].node_name, name_len))) {
 			sim_value =
 			eint_node_prop.eint_value[type].value_sim[i];
@@ -442,8 +442,8 @@ static void get_md_dtsi_val(struct ccci_rpc_md_dtsi_input *input,
 {
 	int ret;
 	int value = 0;
-	struct device_node *node =
-	of_find_compatible_node(NULL, NULL, "mediatek,md_attr_node");
+	struct device_node *node __free(device_node) =
+		of_find_compatible_node(NULL, NULL, "mediatek,md_attr_node");
 
 	if (node == NULL) {
 		CCCI_INIT_LOG(-1, RPC, "%s: No node: %s\n", __func__,
@@ -929,16 +929,13 @@ static void ccci_rpc_work_helper(struct port_t *port, struct rpc_pkt *pkt,
 				goto err3;
 			}
 
-			eint_name = kmalloc(name_len, GFP_KERNEL);
+			eint_name = kmemdup_nul(pkt[0].buf, name_len, GFP_KERNEL);
 			if (eint_name == NULL) {
 				CCCI_ERROR_LOG(0, RPC,
 				"Fail alloc Mem for [0x%X]!\n",
 				p_rpc_buf->op_id);
 				tmp_data[0] = FS_ERROR_RESERVED;
 				goto err3;
-			} else {
-				memcpy(eint_name, (unsigned char *)(pkt[0].buf),
-				name_len);
 			}
 
 			type = *(unsigned int *)(pkt[2].buf);
