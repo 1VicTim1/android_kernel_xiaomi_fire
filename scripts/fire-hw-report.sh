@@ -11,7 +11,8 @@ for path in /proc/device-tree/reserved-memory/*/compatible; do
     if [ -r "$path" ] && grep -aq ramoops "$path"; then echo "ramoops DT: $path"; fi
 done
 echo "Boot reason: $(getprop ro.boot.bootreason)"
-for path in /sys/power/mem_sleep /sys/devices/system/cpu/cpuidle/current_driver \
+for path in /sys/module/pstore_blk/parameters/best_effort /sys/module/pstore_blk/parameters/blkdev \
+            /sys/power/mem_sleep /sys/devices/system/cpu/cpuidle/current_driver \
             /sys/power/suspend_stats/* /sys/power/pm_wakeup_irq /sys/power/wakeup_count; do
     if [ -r "$path" ]; then echo "$path=$(cat "$path")"; fi
 done
@@ -27,13 +28,13 @@ for state in /sys/devices/system/cpu/cpu[0-9]*/cpuidle/state*; do
     echo
 done
 previous=0
-for path in /sys/fs/pstore/console-ramoops* /sys/fs/pstore/dmesg-ramoops*; do
+for path in /sys/fs/pstore/console-* /sys/fs/pstore/dmesg-*; do
     [ -r "$path" ] || continue
     echo "$path"
     previous=1
     grep -aiE "Linux version|Kernel panic|watchdog|blocked for more than|$wake" "$path" | tail -100
 done
-[ "$previous" = 1 ] || echo "No readable previous ramoops console or crash log"
+[ "$previous" = 1 ] || echo "No readable previous pstore console or crash log"
 if dmesg >/dev/null 2>&1; then
     dmesg | grep -iE "$wake" | tail -100
 else
