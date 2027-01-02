@@ -543,6 +543,37 @@ static char fire_first_boot[PAGE_SIZE];
 static size_t fire_used;
 static bool fire_complete;
 
+/* MT6768 exposes both MD boot status words directly in INFRACFG.
+ * Use the same read-only registers as md_cd_get_md_bootup_status().
+ */
+static void __iomem *fire_boot_status;
+
+static void fire_unmap_boot_status(void *data)
+{
+	guard(mutex)(&fire_sample_lock);
+	if (fire_boot_status == data)
+		fire_boot_status = NULL;
+}
+
+static void fire_map_boot_status(struct device *dev)
+{
+	struct device_node *np __free(device_node) =
+		of_find_compatible_node(NULL, NULL, "mediatek,infracfg");
+	struct resource res;
+	void __iomem *base;
+
+	if (ap_plat_info != 6768 || md_cd_plat_val_ptr.md_gen != 6293 ||
+	    !np || of_address_to_resource(np, 0, &res) ||
+	    res.start != 0x1020e000 || resource_size(&res) < 0x308)
+		return;
+	base = devm_ioremap(dev, res.start + 0x300, 2 * sizeof(u32));
+	if (!base || devm_add_action_or_reset(dev, fire_unmap_boot_status, base))
+		return;
+
+	guard(mutex)(&fire_sample_lock);
+	fire_boot_status = base;
+}
+
 static ssize_t md1_boot_show(struct device *dev, struct device_attribute *attr,
 			     char *buf)
 {
@@ -1237,6 +1268,7 @@ static int md_start_platform(struct ccci_modem *md)
 		return 0;
 	md_cd_io_remap_md_side_register(md);
 	fire_map_spm(&md->plat_dev->dev);
+	fire_map_boot_status(&md->plat_dev->dev);
 	md1_pmic_setting_init(md->plat_dev);
 
 	if (ap_plat_info == 6989)
@@ -1981,7 +2013,21 @@ void md1_log_boot_voltage(const char *stage, bool final)
 {
 	int i, active_uv = -ENODATA, enabled = -ENODATA, target_uv = -ENODATA;
 	int spm, asleep;
+	char status[40] = "";
 	s64 us = ktime_to_us(ktime_get());
+
+	/* Read at sample time, before the slower regulator transactions. */
+	scoped_guard(mutex, &fire_sample_lock) {
+		enum MD_STATE state = ccci_fsm_get_md_state();
+
+		if (!fire_complete && fire_boot_status &&
+		    (state == BOOT_WAITING_FOR_HS2 || state == READY)) {
+			u32 first = readl(fire_boot_status);
+			u32 second = readl(fire_boot_status + sizeof(u32));
+
+			scnprintf(status, sizeof(status), " boot=%08x/%08x", first, second);
+		}
+	}
 
 	spm = fire_spm_field(FIRE_SPM_DVS_LEVEL, GENMASK(23, 16));
 	asleep = fire_md1_sleep_state();
@@ -2016,8 +2062,8 @@ void md1_log_boot_voltage(const char *stage, bool final)
 		return;
 	fire_used += scnprintf(fire_first_boot + fire_used,
 			       sizeof(fire_first_boot) - fire_used,
-			       "%lld %s active_uV=%d programmed_uV=%d enabled=%d spm_level=%d asleep=%d\n",
-			       us, stage, active_uv, target_uv, enabled, spm, asleep);
+			       "%lld %s active_uV=%d programmed_uV=%d enabled=%d spm_level=%d asleep=%d%s\n",
+			       us, stage, active_uv, target_uv, enabled, spm, asleep, status);
 	fire_complete = final;
 }
 
