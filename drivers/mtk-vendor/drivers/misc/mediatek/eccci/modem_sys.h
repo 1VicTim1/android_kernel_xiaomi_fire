@@ -208,6 +208,7 @@ extern atomic_t md_dapc_ke_occurred;
 #endif
 extern void port_kernel_user_interface_init(struct device_node *mddriver_node);
 
+int ccci_md_prepare_platform(void);
 int ccci_md_start(void);
 int ccci_md_soft_start(unsigned int sim_mode);
 int ccci_md_send_runtime_data(void);

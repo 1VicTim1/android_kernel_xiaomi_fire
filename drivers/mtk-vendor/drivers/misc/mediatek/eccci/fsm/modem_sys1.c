@@ -157,22 +157,30 @@ static int md_cd_init(struct ccci_modem *md)
 	return 0;
 }
 
+/* The FSM must prepare the platform before applying any startup profile. */
+int ccci_md_prepare_platform(void)
+{
+	struct ccci_modem *md = ccci_get_modem();
+	int ret;
+
+	if (!(md->per_md_data.config.setting & MD_SETTING_FIRST_BOOT))
+		return 0;
+
+	md_sys1_sw_init(md);
+	if (md->hw_info->plat_ptr->start_platform) {
+		ret = md->hw_info->plat_ptr->start_platform(md);
+		if (ret) {
+			CCCI_BOOTUP_LOG(0, TAG, "power on MD BROM fail %d\n", ret);
+			return ret;
+		}
+	}
+	md->per_md_data.config.setting &= ~MD_SETTING_FIRST_BOOT;
+	return 0;
+}
+
 static int md_cd_start(struct ccci_modem *md)
 {
 	int ret = 0;
-
-	if (md->per_md_data.config.setting & MD_SETTING_FIRST_BOOT) {
-		md_sys1_sw_init(md);
-		if (md->hw_info->plat_ptr->start_platform) {
-			ret = md->hw_info->plat_ptr->start_platform(md);
-			if (ret) {
-				CCCI_BOOTUP_LOG(0, TAG,
-					"power on MD BROM fail %d\n", ret);
-				goto out;
-			}
-		}
-		md->per_md_data.config.setting &= ~MD_SETTING_FIRST_BOOT;
-	}
 
 	CCCI_BOOTUP_LOG(0, TAG, "modem is starting\n");
 	/* 1. load modem image */

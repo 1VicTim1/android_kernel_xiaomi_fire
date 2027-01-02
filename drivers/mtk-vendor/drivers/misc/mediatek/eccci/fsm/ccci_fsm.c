@@ -1574,6 +1574,12 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	mtk_clear_md_violation();
 	smpu_clear_md_violation();
 #endif
+	/* First boot maps SPM and replaces the fallback VMODEM limits
+	 * with the DT values. Both are prerequisites for the Fire votes.
+	 */
+	ret = ccci_md_prepare_platform();
+	if (ret)
+		goto fail;
 	fire_md_clocks_start(profile);
 	fire_vmodem_boot_begin(&vmodem, profile);
 	vmodem_deadline = jiffies + msecs_to_jiffies(1500);
