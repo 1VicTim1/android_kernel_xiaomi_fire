@@ -1454,6 +1454,7 @@ static void md_ccif_switch_ringbuf(unsigned char hif_id, enum ringbuf_id rb_id)
 		spin_unlock_irqrestore(&ccif_ctrl->rxq[i].rx_lock, flags);
 
 		spin_lock_irqsave(&ccif_ctrl->txq[i].tx_lock, flags);
+		ccif_ctrl->txq[i].tx_epoch++;
 		ccif_ctrl->txq[i].notify_pending = false;
 		ccif_ctrl->txq[i].ringbuf = ccif_ctrl->txq[i].ringbuf_bak[rb_id];
 		spin_unlock_irqrestore(&ccif_ctrl->txq[i].tx_lock, flags);
@@ -1474,6 +1475,7 @@ static void md_ccif_reset_queue(unsigned char hif_id, unsigned char for_start)
 		//ccif_ctrl->rxq[i].resume_cnt = 0;
 
 		spin_lock_irqsave(&ccif_ctrl->txq[i].tx_lock, flags);
+		ccif_ctrl->txq[i].tx_epoch++;
 		ccif_ctrl->txq[i].notify_pending = false;
 		ccci_ringbuf_reset(ccif_ctrl->txq[i].ringbuf, 1); /* TX/OUT/AP2MD */
 		spin_unlock_irqrestore(&ccif_ctrl->txq[i].tx_lock, flags);
@@ -1507,96 +1509,91 @@ static int md_ccif_send_data(unsigned char hif_id, int channel_id)
 	return md_ccif_send(channel_id, NULL);
 }
 
+/* A stalled MD must not keep an FS/RPC worker spinning indefinitely.
+ * Give a full queue up to one modem boot interval to drain.
+ */
+#define CCIF_TX_TIMEOUT_MS 30000
+
 static int md_ccif_op_send_skb(unsigned char hif_id, int qno,
 	struct sk_buff *skb, int skb_from_pool, int blocking)
 {
 	struct md_ccif_ctrl *ccif_ctrl = ccci_ccif_ctrl;
-	struct md_ccif_queue *queue = NULL;
-	unsigned long flags;
-	struct ccci_header *ccci_h = NULL;
 	struct ccci_per_md *per_md_data = ccci_get_per_md_data();
+	struct ccci_header *ccci_h = (struct ccci_header *)skb->data;
+	struct md_ccif_queue *queue;
+	unsigned long flags, deadline = jiffies + msecs_to_jiffies(CCIF_TX_TIMEOUT_MS);
+	u32 request_id, epoch;
 	int md_state, ret;
-	u32 request_id;
 
-	if (qno == 0xFF)
+	if (!ccif_ctrl || !per_md_data)
+		return -ENODEV;
+	if (qno < 0 || qno >= QUEUE_NUM ||
+	    (ccif_ctrl->plat_val.md_gen < 6295 && qno > 7))
 		return -CCCI_ERR_INVALID_QUEUE_INDEX;
 
-	if (per_md_data == NULL)
-		return -1;
-
-	queue = &ccif_ctrl->txq[qno];
-
-	ccci_h = (struct ccci_header *)skb->data;
-
-	if (ccif_ctrl->plat_val.md_gen < 6295) {
-		if (qno > 7) {
-			CCCI_ERROR_LOG(0, TAG, "qno error (%d)\n", qno);
-			return -CCCI_ERR_INVALID_QUEUE_INDEX;
-		}
-	}
 	queue = &ccif_ctrl->txq[qno];
 	request_id = fire_request_begin(skb, qno);
- retry:
-	/* we use irqsave as network require a lock in softirq,
-	 * cause a potential deadlock
-	 */
 	spin_lock_irqsave(&queue->tx_lock, flags);
-
-	if (ccci_ringbuf_writeable(queue->ringbuf, skb->len) > 0) {
-
-		ccci_md_inc_tx_seq_num(&ccif_ctrl->traffic_info, ccci_h);
-
-		ccci_channel_update_packet_counter(
-			ccif_ctrl->traffic_info.logic_ch_pkt_cnt, ccci_h);
-
-		/* copy skb to ringbuf */
-		ret = ccci_ringbuf_write(queue->ringbuf, skb->data, skb->len);
-		fire_request_end(request_id, ccci_h->seq_num, ret);
-		ccif_note_boot_packet(ccci_h, skb->len, ret);
-		if (ret != skb->len)
-			CCCI_ERROR_LOG(0, TAG,
-				"TX:ERR rbf write: ret(%d)!=req(%d)\n",
-				ret, skb->len);
-		ccci_md_add_log_history(&ccif_ctrl->traffic_info, OUT,
-			(int)queue->index, ccci_h, 0);
-		/* free request */
-		ccci_free_skb(skb);
-
-		/* send ccif request */
-		md_ccif_send(queue->ccif_ch, &queue->notify_pending);
-		spin_unlock_irqrestore(&queue->tx_lock, flags);
-	} else {
-		spin_unlock_irqrestore(&queue->tx_lock, flags);
-
-		if (blocking) {
-			md_state = ccci_fsm_get_md_state();
-			if (md_state == EXCEPTION
-					&& ccci_h->channel != CCCI_MD_LOG_TX
-					&& ccci_h->channel != CCCI_UART1_TX
-					&& ccci_h->channel != CCCI_FS_TX) {
-				CCCI_REPEAT_LOG(0, TAG,
-					"tx retry break for EE for Q%d, ch %d\n",
-					queue->index, ccci_h->channel);
-				fire_request_end(request_id, ccci_h->seq_num, -ETXTBSY);
-				return -ETXTBSY;
-			} else if (md_state == GATED) {
-				CCCI_REPEAT_LOG(0, TAG,
-					"tx retry break for Gated for Q%d, ch %d\n",
-					queue->index, ccci_h->channel);
-				fire_request_end(request_id, ccci_h->seq_num, -ETXTBSY);
-				return -ETXTBSY;
-			}
-			CCCI_REPEAT_LOG(0, TAG,
-				"tx retry for Q%d, ch %d\n",
-				queue->index, ccci_h->channel);
-				goto retry;
-		} else {
-			ret = per_md_data->data_usb_bypass ? -ENOMEM : -EBUSY;
-			fire_request_end(request_id, ccci_h->seq_num, ret);
-			return ret;
+	epoch = queue->tx_epoch;
+	for (;;) {
+		/* Do not deliver a stale reply to an exception or restarted MD. */
+		if (queue->tx_epoch != epoch || !queue->ringbuf ||
+		    !READ_ONCE(queue->ringbuf->tx_control.length)) {
+			ret = -ENODEV;
+			goto fail_locked;
 		}
+		if (ccci_ringbuf_writeable(queue->ringbuf, skb->len) > 0)
+			break;
+		spin_unlock_irqrestore(&queue->tx_lock, flags);
+
+		if (!blocking || in_atomic() || irqs_disabled()) {
+			ret = per_md_data->data_usb_bypass ? -ENOMEM : -EBUSY;
+			goto fail;
+		}
+		md_state = ccci_fsm_get_md_state();
+		if (md_state == GATED || md_state == INVALID || md_state == RESET ||
+		    md_state == WAITING_TO_STOP ||
+		    (md_state == EXCEPTION && ccci_h->channel != CCCI_MD_LOG_TX &&
+		     ccci_h->channel != CCCI_UART1_TX && ccci_h->channel != CCCI_FS_TX)) {
+			ret = -ETXTBSY;
+			goto fail;
+		}
+		if (time_after_eq(jiffies, deadline)) {
+			pr_warn_ratelimited("fire-md1: CCIF TX timeout q%d ch%u state=%d\n",
+					    qno, ccci_h->channel, md_state);
+			ret = -ETIMEDOUT;
+			goto fail;
+		}
+		usleep_range(1000, 2000);
+		spin_lock_irqsave(&queue->tx_lock, flags);
 	}
+
+	ccci_md_inc_tx_seq_num(&ccif_ctrl->traffic_info, ccci_h);
+	ret = ccci_ringbuf_write(queue->ringbuf, skb->data, skb->len);
+	if (unlikely(ret != skb->len)) {
+		/* No write pointer was published. The caller still owns skb. */
+		if (ccci_h->channel < ARRAY_SIZE(ccif_ctrl->traffic_info.seq_nums[OUT]))
+			ccif_ctrl->traffic_info.seq_nums[OUT][ccci_h->channel]--;
+		CCCI_ERROR_LOG(0, TAG, "TX:ERR rbf write: ret(%d)!=req(%u)\n",
+			       ret, skb->len);
+		ret = -EIO;
+		goto fail_locked;
+	}
+
+	ccci_channel_update_packet_counter(ccif_ctrl->traffic_info.logic_ch_pkt_cnt, ccci_h);
+	fire_request_end(request_id, ccci_h->seq_num, ret);
+	ccif_note_boot_packet(ccci_h, skb->len, ret);
+	ccci_md_add_log_history(&ccif_ctrl->traffic_info, OUT, queue->index, ccci_h, 0);
+	md_ccif_send(queue->ccif_ch, &queue->notify_pending);
+	spin_unlock_irqrestore(&queue->tx_lock, flags);
+	ccci_free_skb(skb);
 	return 0;
+
+fail_locked:
+	spin_unlock_irqrestore(&queue->tx_lock, flags);
+fail:
+	fire_request_end(request_id, ccci_h->seq_num, ret);
+	return ret;
 }
 
 static int md_ccif_stop_queue(unsigned char hif_id,

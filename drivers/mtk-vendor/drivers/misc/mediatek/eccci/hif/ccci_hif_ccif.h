@@ -69,6 +69,7 @@ struct md_ccif_queue {
 	int budget;
 	unsigned int ccif_ch;
 	bool notify_pending; /* protected by tx_lock */
+	u32 tx_epoch; /* invalidate sleeping writers on reset or ring switch */
 	//struct ccci_modem *modem;
 	//struct ccci_port *napi_port;
 	struct ccci_ringbuf *ringbuf;		/*ringbuf in use*/
