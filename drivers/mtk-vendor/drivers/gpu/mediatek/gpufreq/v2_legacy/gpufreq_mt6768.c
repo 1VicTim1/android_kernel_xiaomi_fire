@@ -16,6 +16,7 @@
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/ioport.h>
+#include <linux/iopoll.h>
 #include <linux/err.h>
 #include <linux/regulator/consumer.h>
 #include <linux/clk.h>
@@ -80,7 +81,7 @@ static unsigned int __gpufreq_custom_init_enable(void);
 static unsigned int __gpufreq_dvfs_enable(void);
 static void __gpufreq_set_dvfs_state(unsigned int set, unsigned int state);
 static void __gpufreq_set_timestamp(void);
-static void __gpufreq_check_bus_idle(void);
+static int __gpufreq_check_bus_idle(void);
 static void __gpufreq_dump_bringup_status(struct platform_device *pdev);
 static void __gpufreq_measure_power(void);
 static void __gpufreq_set_springboard(void);
@@ -185,6 +186,8 @@ static int (*mt_gpufreq_wrap_fp)(void);
 
 static enum gpufreq_dvfs_state g_dvfs_state;
 static DEFINE_MUTEX(gpufreq_lock);
+/* A timed-out shutdown retains one internal reference under gpufreq_lock. */
+static bool bus_idle_hold;
 static DEFINE_MUTEX(ptpod_lock);
 
 static struct gpufreq_platform_fp platform_ap_fp = {
@@ -1058,6 +1061,19 @@ int __gpufreq_power_control(enum gpufreq_power_state power)
 			g_gpu.power_count, g_gpu.buck_count,
 			g_gpu.mtcmos_count, g_gpu.cg_count);
 
+	/* Reuse the live domain instead of enabling its clocks twice. */
+	if (bus_idle_hold) {
+		bus_idle_hold = false;
+		if (power == GPU_PWR_ON) {
+			ret = g_gpu.power_count;
+			goto done_unlock;
+		}
+	}
+	if (power == GPU_PWR_OFF && g_gpu.power_count <= 0) {
+		ret = -EINVAL;
+		goto done_unlock;
+	}
+
 	if (power == GPU_PWR_ON) {
 		g_gpu.power_count++;
 	} else {
@@ -1106,7 +1122,14 @@ int __gpufreq_power_control(enum gpufreq_power_state power)
 		__gpufreq_footprint_power_step(0x06);
 
 		/* check all transaction complete before power off */
-		__gpufreq_check_bus_idle();
+		ret = __gpufreq_check_bus_idle();
+		if (ret) {
+			/* Never gate a bus with transactions still outstanding. */
+			g_gpu.power_count++;
+			__gpufreq_footprint_power_count(g_gpu.power_count);
+			bus_idle_hold = true;
+			goto done_unlock;
+		}
 		__gpufreq_footprint_power_step(0x07);
 
 		/* freeze DVFS when power off */
@@ -1170,7 +1193,7 @@ int __gpufreq_generic_commit_gpu(int target_oppidx, enum gpufreq_dvfs_state key)
 	unsigned int cur_freq = 0, target_freq = 0;
 	unsigned int cur_volt = 0, target_volt = 0;
 	unsigned int cur_vsram = 0, target_vsram = 0;
-	int sb_idx = 0;
+	int sb_idx = 0, steps = 0;
 	int ret = GPUFREQ_SUCCESS;
 
 	GPUFREQ_TRACE_START("target_oppidx=%d, key=%d",
@@ -1226,8 +1249,14 @@ int __gpufreq_generic_commit_gpu(int target_oppidx, enum gpufreq_dvfs_state key)
 	} else if (target_freq > cur_freq) {
 		/* voltage scaling */
 		while (target_volt != cur_volt) {
+			if (cur_oppidx < 0 || cur_oppidx >= opp_num || ++steps > opp_num)
+				goto invalid_step;
 			sb_idx = target_oppidx > sb_table[cur_oppidx].up ?
 				target_oppidx : sb_table[cur_oppidx].up;
+
+			if (sb_idx < 0 || sb_idx >= opp_num ||
+			    (sb_idx == cur_oppidx && cur_volt == opp_table[sb_idx].volt))
+				goto invalid_step;
 
 			ret = __gpufreq_volt_scale_gpu(
 				cur_volt, opp_table[sb_idx].volt,
@@ -1260,8 +1289,14 @@ int __gpufreq_generic_commit_gpu(int target_oppidx, enum gpufreq_dvfs_state key)
 		}
 		/* voltage scaling */
 		while (target_volt != cur_volt) {
+			if (cur_oppidx < 0 || cur_oppidx >= opp_num || ++steps > opp_num)
+				goto invalid_step;
 			sb_idx = target_oppidx < sb_table[cur_oppidx].down ?
 				target_oppidx : sb_table[cur_oppidx].down;
+
+			if (sb_idx < 0 || sb_idx >= opp_num ||
+			    (sb_idx == cur_oppidx && cur_volt == opp_table[sb_idx].volt))
+				goto invalid_step;
 
 			ret = __gpufreq_volt_scale_gpu(
 				cur_volt, opp_table[sb_idx].volt,
@@ -1285,6 +1320,12 @@ int __gpufreq_generic_commit_gpu(int target_oppidx, enum gpufreq_dvfs_state key)
 
 	__gpufreq_kick_pbm(1);
 
+	goto done_unlock;
+
+invalid_step:
+	pr_err_ratelimited("fire-pm: GPU voltage path stalled at OPP %d, target %d\n",
+			   cur_oppidx, target_oppidx);
+	ret = -EIO;
 done_unlock:
 	mutex_unlock(&gpufreq_lock);
 
@@ -1401,9 +1442,12 @@ void __gpufreq_set_timestamp(void)
 	writel(0x00000003, g_MFG_base + 0x130);
 }
 
-void __gpufreq_check_bus_idle(void)
+static int __gpufreq_check_bus_idle(void)
 {
+	u32 qchannel = readl(g_MFG_base + 0xb4);
+	u32 debug_sel = readl(g_MFG_base + 0x170);
 	u32 val;
+	int ret;
 
 	/* MFG_QCHANNEL_CON (0x130000b4) bit [1:0] = 0x1 */
 	writel(0x00000001, g_MFG_base + 0xb4);
@@ -1416,10 +1460,14 @@ void __gpufreq_check_bus_idle(void)
 	/* polling register MFG_DEBUG_TOP (0x13000178) bit 2 = 0x1 */
 	/* => 1 for GPU (BUS) idle, 0 for GPU (BUS) non-idle */
 	/* do not care about 0x13000174 */
-	do {
-		val = readl(g_MFG_base + 0x178);
-		GPUFREQ_LOGD("0x13000178 val = 0x%x\n", val);
-	} while ((val & 0x4) != 0x4);
+	ret = readl_poll_timeout(g_MFG_base + 0x178, val, val & BIT(2), 10, 20000);
+	if (ret) {
+		writel(debug_sel, g_MFG_base + 0x170);
+		writel(qchannel, g_MFG_base + 0xb4);
+		pr_err_ratelimited("fire-pm: GPU bus busy (%#x), keeping MFG powered\n",
+				   val);
+	}
+	return ret;
 }
 
 void __gpufreq_dump_infra_status(char *log_buf, int *log_len, int log_size)
