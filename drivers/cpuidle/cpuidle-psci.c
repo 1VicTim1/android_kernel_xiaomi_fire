@@ -23,6 +23,7 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/syscore_ops.h>
+#include <uapi/linux/psci.h>
 
 #include <asm/cpuidle.h>
 #include <trace/hooks/cpuidle_psci.h>
@@ -262,6 +263,8 @@ static int psci_dt_cpu_init_idle(struct device *dev, struct cpuidle_driver *drv,
 	int i, ret = 0;
 	u32 *psci_states;
 	struct device_node *state_node;
+	bool fire = IS_ENABLED(CONFIG_FIRE_CPUFREQ) &&
+		    of_machine_is_compatible("mediatek,MT6768");
 	struct psci_cpuidle_data *data = per_cpu_ptr(&psci_cpuidle_data, cpu);
 
 	state_count++; /* Add WFI state too */
@@ -280,6 +283,20 @@ static int psci_dt_cpu_init_idle(struct device *dev, struct cpuidle_driver *drv,
 
 		if (ret)
 			return ret;
+
+		/*
+		 * Fire's vendor DT gives shared MCDI/SPM states a 3000 s
+		 * entry latency. The s2idle fallback has no latency limit
+		 * and can otherwise select idledram without SPM coordination.
+		 * Leave CPU-local idle available and allow a sysfs override.
+		 */
+		if (fire && (psci_states[i] & PSCI_0_2_POWER_STATE_AFFL_MASK) &&
+		    drv->states[i].exit_latency >= 3000000000U) {
+			drv->states[i].flags |= CPUIDLE_FLAG_OFF;
+			if (!cpu)
+				dev_info(dev, "fire-pm: default %s (%#x) off\n",
+					 drv->states[i].name, psci_states[i]);
+		}
 
 		pr_debug("psci-power-state %#x index %d\n", psci_states[i], i);
 	}
