@@ -191,3 +191,15 @@ Fire USB. Missing limits give no estimate. Rebuild boot and vendor with
 the new kernel and Health service. Check dumpsys battery against usb/uevent.
 A type 5 laptop at a 500 mA limit should report 500000 and 5000000,
 even when battery/current_now is negative. These are nominal limits.
+
+### Updating fire and heat builds
+Re-run bash device/xiaomi/fire/patches/apply-patches.sh from the ROM root.
+The helper recognizes the older fire-only display and USB patches. Build
+and install the ROM including services.jar, SystemUI, Health and boot.
+The lock screen marks USB input limits separately from actual battery draw.
+
+Check AOD from an unlocked app, the PIN prompt and the lock screen.
+Verify the clock, authentication on wake and rapid sleep/wake cancellation.
+With double tap enabled, check /sys/touchpanel/wake_status after 80 seconds
+in DOZE. Expect armed=1 and irq_wake=1 away from the proximity sensor.
+Verify a covered call does not arm wake gestures.

@@ -1,0 +1,29 @@
+diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
+index f7f53c2..ab74341 100644
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -1407,7 +1407,9 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+
+         // The LCD can stay powered during AOD, without a DRM blank notification.
+         // Publish proximity before requesting OFF so a cheek cannot trigger wake.
+-        if (mDisplayId == Display.DEFAULT_DISPLAY && "fire".equals(android.os.Build.DEVICE)) {
++        if (mDisplayId == Display.DEFAULT_DISPLAY
++                && mContext.getResources().getBoolean(
++                        com.android.internal.R.bool.config_supportDoubleTapWake)) {
+             final boolean near =
+                     mDisplayPowerProximityStateController.isScreenOffBecauseOfProximity();
+             final int touchState = near ? 2 : (Display.isDozeState(state) ? 1 : 0);
+diff --git a/services/core/java/com/android/server/display/DisplayPowerProximityStateController.java b/services/core/java/com/android/server/display/DisplayPowerProximityStateController.java
+index 5c91076..df960d9 100644
+--- a/services/core/java/com/android/server/display/DisplayPowerProximityStateController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerProximityStateController.java
+@@ -245,7 +245,8 @@ public final class DisplayPowerProximityStateController {
+         if (mProximitySensor != null) {
+             // Fire: retain a near call across the intermediate OFF phase of AOD.
+             // Dropping the sensor here clears the near sample before the DOZE request.
+-            final boolean holdNear = "fire".equals(android.os.Build.DEVICE)
++            final boolean holdNear = android.content.res.Resources.getSystem().getBoolean(
++                    com.android.internal.R.bool.config_supportDoubleTapWake)
+                     && mScreenOffBecauseOfProximity && mProximity == PROXIMITY_POSITIVE;
+             if (displayPowerRequest.useProximitySensor
+                     && (displayState != Display.STATE_OFF || holdNear)) {

@@ -1,0 +1,14 @@
+diff --git a/healthd/BatteryMonitor.cpp b/healthd/BatteryMonitor.cpp
+index 749d088..42a069b 100644
+--- a/healthd/BatteryMonitor.cpp
++++ b/healthd/BatteryMonitor.cpp
+@@ -612,7 +612,8 @@ void BatteryMonitor::updateValues(void) {
+             // Never substitute battery discharge or cell voltage for USB limits.
+             char device[PROPERTY_VALUE_MAX] = {};
+             property_get("ro.product.device", device, "");
+-            const bool fireUsb = !strcmp(device, "fire") && !strcmp(chargerName.c_str(), "usb");
++            const bool fireUsb = (!strcmp(device, "fire") || !strcmp(device, "heat")) &&
++                    !strcmp(chargerName.c_str(), "usb");
+             if (fireUsb) {
+                 path.clear();
+                 path.appendFormat("%s/usb/current_max", POWER_SUPPLY_SYSFS_PATH);

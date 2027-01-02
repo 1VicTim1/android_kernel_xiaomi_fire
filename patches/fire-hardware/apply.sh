@@ -3,8 +3,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../../.." && pwd)
 cd "$root"
-repos=(frameworks/base vendor/xiaomi/fire frameworks/native hardware/xiaomi vendor/xiaomi/fire hardware/xiaomi system/core)
-files=(display-state.patch mtkpower.patch ../frameworks_native/0001-libgui-feed-frames-to-mtk-fpsgo.patch fingerprint.patch vendor.patch fingerprint-registration.patch health-usb.patch)
+repos=(frameworks/base frameworks/base vendor/xiaomi/fire frameworks/native hardware/xiaomi vendor/xiaomi/fire hardware/xiaomi system/core)
+files=(display-state.patch systemui-sleep-power.patch mtkpower.patch ../frameworks_native/0001-libgui-feed-frames-to-mtk-fpsgo.patch fingerprint.patch vendor.patch fingerprint-registration.patch health-usb.patch)
 rc=vendor/xiaomi/fire/proprietary/vendor/etc/init/nfc-service-nxp.rc
 for needle in 'service vendor.nfc_hal_service /vendor/bin/hw/android.hardware.nqnfc-service.nxp' 'ro.boot.board_id=S98029AA1' 'ro.boot.board_id=S98029BA1' 'start vendor.nfc_hal_service'; do
     grep -Fq "$needle" "$rc" || { echo "Unexpected NFC init configuration: $rc" >&2; exit 1; }
@@ -13,8 +13,12 @@ pending=()
 for i in "${!files[@]}"; do
     patch="$here/${files[i]}"
     repo="${repos[i]}"
+    upgrade="${patch%.patch}-upgrade.patch"
     if git -C "$repo" apply --reverse --check "$patch" 2>/dev/null; then
         echo "$repo already patched"
+    elif [[ -f "$upgrade" ]] && git -C "$repo" apply --check "$upgrade" 2>/dev/null; then
+        files[i]="${upgrade##*/}"
+        pending+=("$i")
     elif git -C "$repo" apply --check "$patch"; then
         pending+=("$i")
     else

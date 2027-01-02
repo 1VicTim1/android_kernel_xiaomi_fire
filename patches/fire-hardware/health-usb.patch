@@ -1,8 +1,9 @@
 diff --git a/healthd/BatteryMonitor.cpp b/healthd/BatteryMonitor.cpp
-index 0daf4b5..749d088 100644
+index 0daf4b5..42a069b 100644
 --- a/healthd/BatteryMonitor.cpp
 +++ b/healthd/BatteryMonitor.cpp
-@@ -609,6 +609,15 @@ void BatteryMonitor::updateValues(void) {
+@@ -608,8 +608,18 @@ void BatteryMonitor::updateValues(void) {
+             int ChargingCurrent = 0;
              int ChargingVoltage = 0;
 
 -            // Prefer battery current_now / voltage_now
@@ -11,7 +12,8 @@ index 0daf4b5..749d088 100644
 +            // Never substitute battery discharge or cell voltage for USB limits.
 +            char device[PROPERTY_VALUE_MAX] = {};
 +            property_get("ro.product.device", device, "");
-+            const bool fireUsb = !strcmp(device, "fire") && !strcmp(chargerName.c_str(), "usb");
++            const bool fireUsb = (!strcmp(device, "fire") || !strcmp(device, "heat")) &&
++                    !strcmp(chargerName.c_str(), "usb");
 +            if (fireUsb) {
 +                path.clear();
 +                path.appendFormat("%s/usb/current_max", POWER_SUPPLY_SYSFS_PATH);
@@ -20,7 +22,9 @@ index 0daf4b5..749d088 100644
 +            } else if (access(SYSFS_BATTERY_CURRENT, R_OK) == 0) {
                  ChargingCurrent = abs(tryGetIntField(String8(SYSFS_BATTERY_CURRENT)).value_or(0));
              } else {
-@@ -621,5 +630,10 @@ void BatteryMonitor::updateValues(void) {
+                 path.clear();
+@@ -620,7 +630,12 @@ void BatteryMonitor::updateValues(void) {
+                 }
              }
 
 -            if (access(SYSFS_BATTERY_VOLTAGE, R_OK) == 0) {
@@ -32,3 +36,4 @@ index 0daf4b5..749d088 100644
 +            } else if (access(SYSFS_BATTERY_VOLTAGE, R_OK) == 0) {
                  ChargingVoltage = abs(tryGetIntField(String8(SYSFS_BATTERY_VOLTAGE)).value_or(0));
              } else {
+                 path.clear();

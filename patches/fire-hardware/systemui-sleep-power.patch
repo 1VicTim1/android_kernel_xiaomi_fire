@@ -1,0 +1,119 @@
+diff --git a/packages/SystemUI/src/com/android/systemui/keyguard/ui/viewmodel/PrimaryBouncerToAodTransitionViewModel.kt b/packages/SystemUI/src/com/android/systemui/keyguard/ui/viewmodel/PrimaryBouncerToAodTransitionViewModel.kt
+index 551e0861..ba18dbfc 100644
+--- a/packages/SystemUI/src/com/android/systemui/keyguard/ui/viewmodel/PrimaryBouncerToAodTransitionViewModel.kt
++++ b/packages/SystemUI/src/com/android/systemui/keyguard/ui/viewmodel/PrimaryBouncerToAodTransitionViewModel.kt
+@@ -60,6 +60,7 @@ constructor(
+         transitionAnimation.sharedFlow(
+             duration = FromPrimaryBouncerTransitionInteractor.TO_AOD_DURATION,
+             onStep = { it },
++            onFinish = { 1f },
+         )
+
+     override val deviceEntryParentViewAlpha: Flow<Float> =
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java b/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
+index 2ae0dc00..36e1e047 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
+@@ -1443,15 +1443,20 @@ public class KeyguardIndicationController {
+             Settings.System.LOCKSCREEN_BATTERY_INFO, 1, UserHandle.USER_CURRENT) == 1;
+          if (showbatteryInfo) {
+             List<String> chargingDetails = new ArrayList<>();
++            // Health reports negotiated USB limits on these boards, not battery power.
++            final boolean usbLimits = mPowerPluggedInWired
++                    && ("fire".equals(android.os.Build.DEVICE)
++                            || "heat".equals(android.os.Build.DEVICE));
++            final String limit = usbLimits ? "≤" : "";
+             if (mChargingCurrent >= mCurrentDivider * 1000) {
+-                chargingDetails.add(String.format(Locale.US, "%.1f",
++                chargingDetails.add(limit + String.format(Locale.US, "%.1f",
+                         (mChargingCurrent / (float) mCurrentDivider / 1000f)) + "A");
+             } else if (mChargingCurrent > 0) {
+-                chargingDetails.add(String.format(Locale.US, "%.0f",
++                chargingDetails.add(limit + String.format(Locale.US, "%.0f",
+                         (mChargingCurrent / (float) mCurrentDivider)) + "mA");
+             }
+             if (mChargingWattage > 0) {
+-                chargingDetails.add(String.format(Locale.US, "%.1f",
++                chargingDetails.add((usbLimits ? "USB ≤" : "") + String.format(Locale.US, "%.1f",
+                         (mChargingWattage / (float) mCurrentDivider / 1000f)) + "W");
+             }
+             if (mChargingVoltage > 0) {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfaces.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfaces.java
+index be24ff28..0d0e2f19 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfaces.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfaces.java
+@@ -92,6 +92,9 @@ public interface CentralSurfaces extends Dumpable, LifecycleOwner, CoreStartable
+     /** Default impl for CoreStartable. */
+     default void start() {}
+
++    /** Recheck a lock deferred for the unlocked screen-off animation. */
++    default void onScreenOffKeyguardDelayEnded() {}
++
+     boolean updateIsKeyguard();
+
+     boolean updateIsKeyguard(boolean forceStateChange);
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfacesImpl.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfacesImpl.java
+index 67645e88..501e3838 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfacesImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/CentralSurfacesImpl.java
+@@ -1897,6 +1897,11 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
+         return updateIsKeyguard();
+     }
+
++    @Override
++    public void onScreenOffKeyguardDelayEnded() {
++        mKeyguardViewMediator.maybeHandlePendingLock();
++    }
++
+     @Override
+     public boolean updateIsKeyguard() {
+         return updateIsKeyguard(false /* forceStateChange */);
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/UnlockedScreenOffAnimationController.kt b/packages/SystemUI/src/com/android/systemui/statusbar/phone/UnlockedScreenOffAnimationController.kt
+index cd137c0b..d2f0a858 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/UnlockedScreenOffAnimationController.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/UnlockedScreenOffAnimationController.kt
+@@ -151,12 +151,17 @@ constructor(
+             fixScale(globalSettings.getFloat(Settings.Global.ANIMATOR_DURATION_SCALE, 1f))
+     }
+
+-    override fun shouldDelayKeyguardShow(): Boolean = shouldPlayAnimation()
++    // Eligibility can remain true in SHADE after the handoff to AOD.
++    private var keyguardDelayEnded = false
++
++    override fun shouldDelayKeyguardShow(): Boolean =
++        !keyguardDelayEnded && shouldPlayAnimation()
+
+     override fun isKeyguardShowDelayed(): Boolean = isAnimationPlaying()
+
+     override fun onStartedWakingUp() {
+         // Waking up, so reset this flag.
++        keyguardDelayEnded = true
+         decidedToAnimateGoingToSleep = null
+
+         shouldAnimateInKeyguard = false
+@@ -181,6 +186,7 @@ constructor(
+     }
+
+     override fun startAnimation(): Boolean {
++        keyguardDelayEnded = false
+         if (shouldPlayUnlockedScreenOffAnimation()) {
+             decidedToAnimateGoingToSleep = true
+
+@@ -205,11 +211,12 @@ constructor(
+                     // asynchronously dispatched, a race condition could make it possible for this
+                     // callback to be run as the device is waking up. That results in the AOD UI
+                     // being shown while we wake up, with unpredictable consequences.
+-                    if (
+-                        !powerManager.isInteractive(Display.DEFAULT_DISPLAY) &&
+-                            shouldAnimateInKeyguard
+-                    ) {
+-                        shadeLockscreenInteractorLazy.get().showAodUi()
++                    keyguardDelayEnded = true
++                    if (!powerManager.isInteractive(Display.DEFAULT_DISPLAY)) {
++                        if (shouldAnimateInKeyguard) {
++                            shadeLockscreenInteractorLazy.get().showAodUi()
++                        }
++                        centralSurfaces.onScreenOffKeyguardDelayEnded()
+                     }
+                 },
+                 (ANIMATE_IN_KEYGUARD_DELAY * animatorDurationScale).toLong(),
