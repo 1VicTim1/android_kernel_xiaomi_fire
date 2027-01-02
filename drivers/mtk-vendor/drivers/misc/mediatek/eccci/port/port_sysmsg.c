@@ -268,7 +268,6 @@ static int sys_msg_sim_type(int data)
 	if (!md)
 		return -ENODEV;
 	WRITE_ONCE(md->sim_type, data);
-	pr_info_once("fire-md1: received SIM type from system port\n");
 	return 0;
 }
 

@@ -4,7 +4,6 @@
  */
 
 #include <linux/platform_device.h>
-#include <linux/completion.h>
 #include <linux/device.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
@@ -32,46 +31,6 @@ struct ccci_fsm_ctl *ccci_fsm_entries;
 struct md_wdt_record md_wdt_rec;
 static int needforcestop;
 static int hs2_done;
-
-static unsigned int fire_md_profile = FIRE_MD_PROFILE_MASK;
-static bool fire_md_wait_profile;
-static DECLARE_COMPLETION(fire_md_profile_ready);
-
-static int fire_md_profile_set(const char *val, const struct kernel_param *kp)
-{
-	unsigned int profile;
-	int ret = kstrtouint(val, 0, &profile);
-
-	if (ret)
-		return ret;
-	if (profile & ~FIRE_MD_PROFILE_MASK)
-		return -EINVAL;
-	WRITE_ONCE(*(unsigned int *)kp->arg, profile);
-	complete_all(&fire_md_profile_ready);
-	return 0;
-}
-
-static const struct kernel_param_ops fire_md_profile_ops = {
-	.set = fire_md_profile_set,
-	.get = param_get_uint,
-};
-module_param_cb(fire_md_profile, &fire_md_profile_ops, &fire_md_profile, 0600);
-MODULE_PARM_DESC(fire_md_profile, "Fire MD1 tests: 1 VMODEM, 2 XO_CEL, 4 infra, 8 SPM, 16 RTC");
-module_param(fire_md_wait_profile, bool, 0400);
-MODULE_PARM_DESC(fire_md_wait_profile, "Wait up to 8 seconds for a saved first-boot profile");
-
-/* Only the FSM consumes the profile. A sysfs write applies to the next start. */
-static unsigned int fire_md_next_profile(void)
-{
-	if (!fire_md_platform())
-		return 0;
-	if (fire_md_wait_profile &&
-	    !wait_for_completion_timeout(&fire_md_profile_ready, msecs_to_jiffies(8000)))
-		pr_info("fire-md1: saved profile wait expired\n");
-	/* Only the first start can wait, even if userspace never writes. */
-	fire_md_wait_profile = false;
-	return READ_ONCE(fire_md_profile);
-}
 
 struct kern_md_state_cb {
 	unsigned char host_id;
@@ -608,7 +567,7 @@ static unsigned int get_booting_start_id(struct ccci_modem *md)
 
 static void config_ap_side_feature(struct ccci_modem *md,
 	struct md_query_ap_feature *md_feature,
-	struct md_query_ap_feature *md_feature_md, unsigned int profile)
+	struct md_query_ap_feature *md_feature_md)
 {
 	unsigned int udc_noncache_size = 0, udc_cache_size = 0;
 	struct ccci_smem_region *region;
@@ -691,9 +650,8 @@ static void config_ap_side_feature(struct ccci_modem *md,
 	md_feature->feature_set[MULTI_MD_MPU].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
 
-	/* A/B test the modemfixed report of an external 32 kHz crystal. */
 	md_feature->feature_set[MISC_INFO_RTC_32K_LESS].support_mask =
-		(profile & FIRE_MD_RTC) ? CCCI_FEATURE_NOT_SUPPORT : CCCI_FEATURE_MUST_SUPPORT;
+		CCCI_FEATURE_MUST_SUPPORT;
 
 	md_feature->feature_set[MISC_INFO_RANDOM_SEED_NUM].support_mask
 		= CCCI_FEATURE_MUST_SUPPORT;
@@ -940,12 +898,10 @@ static void *ccci_md_get_time_info(struct ccci_runtime_feature *rt_feature,
 	return rt_element;
 }
 
-static int ccci_md_prepare_runtime_data(unsigned char *data, int length,
-					unsigned int profile)
+static int ccci_md_prepare_runtime_data(unsigned char *data, int length)
 {
 	struct ccci_modem *md = ccci_get_modem();
 	u8 i = 0;
-	u32 total_len;
 	int j;
 	/*runtime data buffer */
 	struct ccci_smem_region *region;
@@ -983,7 +939,7 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length,
 				sizeof(struct ccci_header));
 
 	memset(&md_feature_ap, 0, sizeof(struct md_query_ap_feature));
-	config_ap_side_feature(md, &md_feature_ap, md_feature, profile);
+	config_ap_side_feature(md, &md_feature_ap, md_feature);
 
 	if (md_feature->head_pattern != MD_FEATURE_QUERY_PATTERN ||
 	    md_feature->tail_pattern != MD_FEATURE_QUERY_PATTERN) {
@@ -1458,13 +1414,7 @@ static int ccci_md_prepare_runtime_data(unsigned char *data, int length,
 
 	}
 
-	if (rt_data.error)
-		return rt_data.error;
-	total_len = rt_data.used;
-	CCCI_NORMAL_LOG(0, FSM, "HS1 runtime ready: %u bytes, region %u bytes\n",
-			total_len, rt_data_region->size);
-
-	return 0;
+	return rt_data.error;
 }
 
 static int ccci_md_epon_set(void)
@@ -1496,11 +1446,10 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	int ret;
 	static const unsigned int vmodem_retry_ms[] = { 20, 100, 350, 425 };
 	struct fire_vmodem_boot vmodem = {};
-	unsigned int vmodem_retry = 0, profile;
+	unsigned int vmodem_retry = 0;
 	unsigned long vmodem_deadline;
 	unsigned int next_check = 100;
 	ktime_t hs1_sent = 0;
-	const char *failure = "start failed";
 	int count = 0, user_exit = 0, hs1_got = 0, hs2_got = 0;
 	struct ccci_fsm_event *event = NULL;
 	struct ccci_fsm_event  *next = NULL;
@@ -1517,10 +1466,6 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		fsm_routine_zombie(ctl);
 		return;
 	}
-	profile = fire_md_next_profile();
-	if (fire_md_platform())
-		pr_info("fire-md1: start profile=%u attempt=%lu\n",
-			profile, ctl->boot_count + 1);
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_STARTING;
 	hs2_done = 0;
@@ -1574,20 +1519,17 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	mtk_clear_md_violation();
 	smpu_clear_md_violation();
 #endif
-	/* First boot maps SPM and replaces the fallback VMODEM limits
-	 * with the DT values. Both are prerequisites for the Fire votes.
-	 */
+	/* Read the DT voltage limits before the first VMODEM hold. */
 	ret = ccci_md_prepare_platform();
 	if (ret)
 		goto fail;
-	fire_md_clocks_start(profile);
-	fire_vmodem_boot_begin(&vmodem, profile);
+	fire_vmodem_boot_begin(&vmodem);
 	vmodem_deadline = jiffies + msecs_to_jiffies(1500);
 	ret = ccci_md_start();
 	if (ret)
 		goto fail;
 	ctl->boot_count++;
-	failure = "HS1 timeout";
+
 	count = 0;
 	while (count < BOOT_TIMEOUT/EVENT_POLL_INTEVAL && !needforcestop) {
 		if (vmodem.active && time_after_eq(jiffies, vmodem_deadline))
@@ -1613,22 +1555,16 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 					ret = 0; /* Legacy handshake without feature query. */
 				else
 					ret = ccci_md_prepare_runtime_data(event->data,
-									   event->length, profile);
-				CCCI_NORMAL_LOG(0, FSM, "HS1 length=%u prepare=%d\n",
-						event->length, ret);
+									   event->length);
 				kfree(event);
-				failure = "HS1 prepare failed";
+
 				if (ret)
 					goto fail;
-				ccci_md_dump_info(DUMP_MD_BOOTUP_STATUS, NULL, 0);
 				fire_vmodem_boot_refresh(&vmodem);
-				/* this API would alloc skb */
-				failure = "HS1 send failed";
 				ret = ccci_md_send_runtime_data();
-				CCCI_NORMAL_LOG(0, FSM, "send runtime data %d\n", ret);
 				if (ret)
 					goto fail;
-				failure = "HS2 timeout";
+
 				hs1_sent = ktime_get();
 				next_check = 100;
 			} else if (event->event_id == CCCI_EVENT_HS2) {
@@ -1678,12 +1614,8 @@ fail:
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS1_TIMEOUT);
 	goto cleanup_failed;
 abort_start:
-	failure = "aborted";
 	fire_vmodem_boot_end(&vmodem);
 cleanup_failed:
-	if (fire_md_platform())
-		pr_info("fire-md1: profile=%u outcome=%s\n", profile, failure);
-	fire_md_clocks_stop();
 	ccci_md_post_start(false);
 	fsm_finish_command(ctl, cmd, -1);
 	goto release;
@@ -1692,9 +1624,6 @@ success:
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_READY;
 	fire_vmodem_boot_end(&vmodem);
-	fire_md_startup_spm_end();
-	if (fire_md_platform())
-		pr_info("fire-md1: profile=%u outcome=HS2 READY\n", profile);
 	ccci_md_post_start(true);
 	fsm_finish_command(ctl, cmd, 1);
 release:
@@ -1756,7 +1685,6 @@ static void fsm_routine_stop(struct ccci_fsm_ctl *ctl,
 	/* 4. hardware stop */
 	ccci_md_stop(cmd->flag & FSM_CMD_FLAG_FLIGHT_MODE ?
 		MD_FLIGHT_MODE_ENTER : MD_FLIGHT_MODE_NONE);
-	fire_md_clocks_stop();
 	/* 5. clear event queue */
 	spin_lock_irqsave(&ctl->event_lock, flags);
 	list_for_each_entry_safe(event, next, &ctl->event_queue, entry) {

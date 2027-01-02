@@ -1115,37 +1115,21 @@ excludes time in suspend. Treat the captured console as a private log.
     # Collect stock.txt on the reference handset with the same script.
     bash scripts/fire-hs2-pair.sh --diff stock.txt port.txt
 
-MD_SIM_TYPE now registers on the CCCI system port without requiring an
-SCP probe. The first receipt is logged without the type. This is separate
-from getting an HS2 response. In fire_md1_requests, match RPC slots and
-opcodes to the request detail (sim=0 means unknown). The FS 0x1022 first
-scalar is a candidate only when the reply begins with a recognized header.
-The vendor operation result before fragmentation is not available here.
-Transport rc remains the CCIF result. In fire_md1_details, us uses the
-same HS1 origin as the request trace, ms counts from the HS1 reply and
-valid is a bitmask of sampled queue IDs. last_tx_read_change_ms is the
-last observed movement between valid samples (zero if unseen), not an
-acknowledgement of the operation. Compare both reports through READY,
-radio service startup, network registration and data.
-
 ## Fire MD1 startup
 
-Fire now starts MD1 with profile 31 by default. It combines the VMODEM
-startup hold, XO_CEL, INFRA AES and modem temperature clocks, an SPM
-source clock request during the handshake, and the external RTC crystal
-assumption. AA1 reached HS2 READY with this profile after an in-place
-modem restart, with SIM and mobile data working. A cold boot still
-needs verification. The default does not require Magisk or an extra
-kernel command-line argument.
+MT6768 MD1 uses the VMODEM hold previously selected by profile 1.
+The first start reads the DT voltage limits before the hold. On the
+supported MT6358 750 mV rail the driver temporarily sets the sleep
+selector and refreshes the regulator during the handshake. It restores
+the saved sleep selector on completion, failure, abort or expiry.
 
-For a baseline boot, use ccci_md_all.fire_md_profile=0. On a rooted
-phone, scripts/fire-md-profile.sh can change the next profile and ask
-the vendor service to restart MD1. The mask is the sum of 1 VMODEM,
-2 XO_CEL, 4 INFRA clocks, 8 SPM, and 16 RTC. An existing Magisk profile
-hook can still override the default if it writes a different profile
-before modem startup.
+Remove old CCCI profile arguments from local build overrides. The kernel
+no longer waits for Magisk or reads a saved profile. The stock RTC
+capability negotiation remains enabled. No extra XO_CEL, INFRA or SPM
+startup votes are applied.
 
-The earlier FS/RPC packet trace, CCIF snapshots and VMODEM tracepoint
-have been removed. Older sections describe historical captures. The startup profile and HS1/HS2 result remain in
-dmesg, along with errors and the vendor exception handling. CCIF boot
-queue recovery and ramoops stay active.
+Check the modem after a cold start with a SIM installed. Confirm
+`adb shell getprop vendor.mtk.md1.status` reports `ready`, then check
+network registration and mobile data. CCCI errors, CCIF queue recovery
+and ramoops remain available. Earlier packet traces in these notes refer
+to development builds.

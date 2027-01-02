@@ -157,7 +157,7 @@ static int md_cd_init(struct ccci_modem *md)
 	return 0;
 }
 
-/* The FSM must prepare the platform before applying any startup profile. */
+/* The FSM must prepare the platform before the VMODEM startup hold. */
 int ccci_md_prepare_platform(void)
 {
 	struct ccci_modem *md = ccci_get_modem();
@@ -377,92 +377,6 @@ static int md_cd_stop(struct ccci_modem *md, unsigned int stop_type)
 	return 0;
 }
 
-static void dump_runtime_data_v2(struct ccci_modem *md,
-	struct ap_query_md_feature *ap_feature)
-{
-	u8 i = 0;
-
-	CCCI_BOOTUP_LOG(0, TAG,
-		"head_pattern 0x%x\n", ap_feature->head_pattern);
-
-	for (i = BOOT_INFO; i < AP_RUNTIME_FEATURE_ID_MAX; i++) {
-		CCCI_BOOTUP_LOG(0, TAG,
-			"feature %u: mask %u, version %u\n",
-			i, ap_feature->feature_set[i].support_mask,
-			ap_feature->feature_set[i].version);
-	}
-	CCCI_BOOTUP_LOG(0, TAG,
-		"share_memory_support 0x%x\n",
-		ap_feature->share_memory_support);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"ap_runtime_data_addr 0x%x\n",
-		ap_feature->ap_runtime_data_addr);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"ap_runtime_data_size 0x%x\n",
-		ap_feature->ap_runtime_data_size);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"md_runtime_data_addr 0x%x\n",
-		ap_feature->md_runtime_data_addr);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"md_runtime_data_size 0x%x\n",
-		ap_feature->md_runtime_data_size);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"set_md_mpu_start_addr 0x%x\n",
-		ap_feature->set_md_mpu_start_addr);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"set_md_mpu_total_size 0x%x\n",
-		ap_feature->set_md_mpu_total_size);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"tail_pattern 0x%x\n",
-		ap_feature->tail_pattern);
-}
-
-static void dump_runtime_data_v2_1(struct ccci_modem *md,
-	struct ap_query_md_feature_v2_1 *ap_feature)
-{
-	u8 i = 0;
-
-	CCCI_BOOTUP_LOG(0, TAG,
-		"head_pattern 0x%x\n", ap_feature->head_pattern);
-
-	for (i = BOOT_INFO; i < AP_RUNTIME_FEATURE_ID_MAX; i++) {
-		CCCI_BOOTUP_LOG(0, TAG,
-			"feature %u: mask %u, version %u\n",
-			i, ap_feature->feature_set[i].support_mask,
-			ap_feature->feature_set[i].version);
-	}
-	CCCI_BOOTUP_LOG(0, TAG,
-		"share_memory_support 0x%x\n",
-		ap_feature->share_memory_support);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"ap_runtime_data_addr 0x%x\n",
-		ap_feature->ap_runtime_data_addr);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"ap_runtime_data_size 0x%x\n",
-		ap_feature->ap_runtime_data_size);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"md_runtime_data_addr 0x%x\n",
-		ap_feature->md_runtime_data_addr);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"md_runtime_data_size 0x%x\n",
-		ap_feature->md_runtime_data_size);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"set_md_mpu_noncached_start_addr 0x%x\n",
-		ap_feature->noncached_mpu_start_addr);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"set_md_mpu_noncached_total_size 0x%x\n",
-		ap_feature->noncached_mpu_total_size);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"set_md_mpu_cached_start_addr 0x%x\n",
-		ap_feature->cached_mpu_start_addr);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"set_md_mpu_cached_total_size 0x%x\n",
-		ap_feature->cached_mpu_total_size);
-	CCCI_BOOTUP_LOG(0, TAG,
-		"tail_pattern 0x%x\n",
-		ap_feature->tail_pattern);
-}
-
 /* MT6768 MDPM v1. Indices count words from the payload, after the
  * eight-byte DBM guard. Each word packs six five-bit power thresholds.
  */
@@ -615,7 +529,6 @@ static int md_cd_send_runtime_data_v2(struct ccci_modem *md,
 	} payload = {};
 	u32 *sram;
 	unsigned int i, len;
-	int ret;
 
 	if (md->runtime_version < AP_MD_HS_V2) {
 		CCCI_ERROR_LOG(0, TAG,
@@ -633,11 +546,9 @@ static int md_cd_send_runtime_data_v2(struct ccci_modem *md,
 	if (md->multi_md_mpu_support) {
 		len = sizeof(payload.v21);
 		config_ap_runtime_data_v2_1(md, &payload.v21);
-		dump_runtime_data_v2_1(md, &payload.v21);
 	} else {
 		len = sizeof(payload.v2);
 		config_ap_runtime_data_v2(md, &payload.v2);
-		dump_runtime_data_v2(md, &payload.v2);
 	}
 
 	packet_size = len + sizeof(struct ccci_header);
@@ -662,10 +573,7 @@ static int md_cd_send_runtime_data_v2(struct ccci_modem *md,
 
 	/* Publish runtime SMEM and SRAM before ringing the CCIF doorbell. */
 	wmb();
-	ret = ccci_hif_send_data(CCIF_HIF_ID, H2D_SRAM);
-	CCCI_NORMAL_LOG(0, TAG, "HS1 CCIF packet=%d multi_mpu=%d result=%d\n",
-			packet_size, md->multi_md_mpu_support, ret);
-	return ret;
+	return ccci_hif_send_data(CCIF_HIF_ID, H2D_SRAM);
 }
 
 static int md_cd_force_assert(struct ccci_modem *md, enum MD_COMM_TYPE type)

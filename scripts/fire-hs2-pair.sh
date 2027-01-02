@@ -27,9 +27,6 @@ if [ -r /proc/config.gz ]; then
     zcat /proc/config.gz | grep -E '^(# )?CONFIG_FIRE_(MTK_CCCI|SCP_CM4|MD_POWER)(=| )'
 fi
 pattern='fire-md1:|MD_BOOT_HS[12]_FAIL|early exception detected|CCIF TX timeout|seq number out-of-order'
-if [ -r /sys/module/ccci_md_all/parameters/fire_md_profile ]; then
-    echo "next_profile=$(cat /sys/module/ccci_md_all/parameters/fire_md_profile)"
-fi
 echo '== Current boot only =='
 if dmesg >/dev/null 2>&1; then
     dmesg | grep -iE "$pattern" || echo 'No matching dmesg records'

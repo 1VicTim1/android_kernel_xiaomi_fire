@@ -69,9 +69,6 @@ static int ccci_get_adc_info(struct device *dev)
 	WRITE_ONCE(adc_num, num);
 	WRITE_ONCE(adc_val, val);
 	smp_store_release(&adc_mV, val * 1500 / 4096);
-
-	pr_info("fire-auxadc: md_ch = %d, raw_val = %d[%dmV]\n",
-		adc_num, adc_val, adc_mV);
 	return 0;
 }
 
